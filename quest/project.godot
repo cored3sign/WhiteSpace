@@ -1,12 +1,12 @@
 ; Engine configuration file.
-; Godot 4.3, Quest 2 via OpenXR.
+; Godot 4.3, Meta Quest via OpenXR.
 
 config_version=5
 
 [application]
 
 config/name="WhiteSpace"
-config/description="Draw in 3D with your hands while friends watch from their phones."
+config/description="Draw in 3D while friends watch from their phones and guess."
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
 
@@ -19,7 +19,13 @@ window/vsync/vsync_mode=0
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
-anti_aliasing/quality/msaa_3d=1
+anti_aliasing/quality/msaa_3d=2
+
+[whitespace]
+
+; The public relay, such as "https://whitespace.example.workers.dev". Leave it empty
+; to look for a local server on the same Wi-Fi.
+relay_url=""
 
 [xr]
 
@@ -27,5 +33,7 @@ openxr/enabled=true
 openxr/form_factor=0
 openxr/view_configuration=1
 openxr/reference_space=1
-openxr/extensions/hand_tracking=true
+openxr/foveation_level=2
+openxr/foveation_dynamic=true
+openxr/extensions/hand_tracking=false
 shaders/enabled=true
