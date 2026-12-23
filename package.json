@@ -1,0 +1,19 @@
+{
+  "name": "whitespace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Social VR drawing game: one Quest player draws in 3D with hand tracking, phones watch from their point of view.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node --watch server/server.js",
+    "test": "node --test \"server/**/*.test.js\""
+  },
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "three": "0.188.0",
+    "ws": "8.23.4"
+  }
+}

@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>WhiteSpace</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="viewer">
+  <form id="name-form" class="sheet">
+    <h1>WhiteSpace</h1>
+    <p class="lede">Room <strong id="room-code"></strong></p>
+    <label for="name">Your name</label>
+    <input id="name" maxlength="20" autocomplete="nickname" required>
+    <button class="primary">Watch</button>
+  </form>
+
+  <canvas id="view" hidden></canvas>
+  <div id="hud" class="hud" hidden>
+    <span id="status">Connecting…</span>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { Line2 } from "three/addons/lines/Line2.js";
+    import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+    import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+
+    const $ = (id) => document.getElementById(id);
+    const code = location.pathname.split("/").pop();
+    $("room-code").textContent = code;
+    $("name").value = localStorage.getItem("ws-name") ?? "";
+
+    // ---------------------------------------------------------- scene
+    // Godot and three.js share the same axes (right-handed, Y up, -Z forward),
+    // so positions and rotations from the headset are used as-is.
+    const canvas = $("view");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xffffff);
+    const camera = new THREE.PerspectiveCamera(75, 1, 0.02, 100);
+    camera.position.set(0, 1.6, 0.6); // until the first head pose arrives
+
+    // A faint floor so viewers have a sense of up and down.
+    const grid = new THREE.GridHelper(6, 12, 0xe4e4e4, 0xf0f0f0);
+    scene.add(grid);
+
+    const material = new LineMaterial({ color: 0x111111, linewidth: 0.008, worldUnits: true });
+    const strokes = new Map(); // id -> { points: number[], line: Line2|null, dirty }
+
+    function rebuild(s) {
+      if (s.points.length < 6) return; // a line needs two points
+      const geo = new LineGeometry();
+      geo.setPositions(s.points);
+      if (s.line) {
+        s.line.geometry.dispose();
+        s.line.geometry = geo;
+      } else {
+        s.line = new Line2(geo, material);
+        scene.add(s.line);
+      }
+      s.line.computeLineDistances();
+    }
+
+    function remove(id) {
+      const s = strokes.get(id);
+      if (!s) return;
+      if (s.line) { scene.remove(s.line); s.line.geometry.dispose(); }
+      strokes.delete(id);
+    }
+
+    // ---------------------------------------------------------- camera smoothing
+    const target = { p: camera.position.clone(), q: camera.quaternion.clone(), seen: false };
+    const SMOOTH = 10; // higher = follows the head more tightly
+
+    function setPose(pose) {
+      if (!pose) return;
+      target.p.fromArray(pose.p);
+      target.q.fromArray(pose.q);
+      if (!target.seen) { camera.position.copy(target.p); camera.quaternion.copy(target.q); target.seen = true; }
+    }
+
+    // ---------------------------------------------------------- network
+    let ws;
+    function connect(name) {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${proto}://${location.host}/ws?role=viewer&room=${code}&name=${encodeURIComponent(name)}`);
+      ws.onmessage = (ev) => handle(JSON.parse(ev.data));
+      ws.onclose = (ev) => {
+        if (ev.code === 4000) return; // the server told us why; don't retry
+        $("status").textContent = "Disconnected. Reconnecting…";
+        setTimeout(() => connect(name), 1500);
+      };
+    }
+
+    function handle(m) {
+      switch (m.t) {
+        case "snapshot":
+          for (const id of [...strokes.keys()]) remove(id);
+          for (const s of m.strokes) { const e = { points: [...s.p], line: null, dirty: true }; strokes.set(s.id, e); }
+          setPose(m.pose);
+          break;
+        case "begin": strokes.set(m.id, { points: [], line: null, dirty: false }); break;
+        case "pts": { const s = strokes.get(m.id); if (s) { s.points.push(...m.p); s.dirty = true; } break; }
+        case "remove": remove(m.id); break;
+        case "clear": for (const id of [...strokes.keys()]) remove(id); break;
+        case "pose": setPose(m); break;
+        case "room":
+          $("status").textContent = m.quest ? `Drawing · ${m.viewers.length} watching` : "Waiting for the artist to put on the headset…";
+          break;
+        case "error": $("status").textContent = m.msg; break;
+      }
+    }
+
+    // ---------------------------------------------------------- loop
+    function resize() {
+      const w = innerWidth, h = innerHeight;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    addEventListener("resize", resize);
+
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      const k = 1 - Math.exp(-SMOOTH * clock.getDelta());
+      camera.position.lerp(target.p, k);
+      camera.quaternion.slerp(target.q, k);
+      for (const s of strokes.values()) if (s.dirty) { rebuild(s); s.dirty = false; }
+      renderer.render(scene, camera);
+    });
+
+    $("name-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = $("name").value.trim();
+      localStorage.setItem("ws-name", name);
+      $("name-form").hidden = true;
+      canvas.hidden = false;
+      $("hud").hidden = false;
+      resize();
+      connect(name);
+    });
+  </script>
+</body>
+</html>

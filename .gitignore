@@ -1,0 +1,16 @@
+node_modules/
+build/
+.env*
+!.env.example
+.DS_Store
+
+# Godot
+quest/.godot/
+quest/android/
+*.import
+*.keystore
+*.jks
+export_credentials.cfg
+
+# Third-party plugin binaries: fetch with tools/fetch-openxr-vendors.sh
+quest/addons/godotopenxrvendors/
