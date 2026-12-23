@@ -1,7 +1,8 @@
 extends SceneTree
 ## Takes the README and project page pictures from the running app, without a headset.
 ##   godot --xr-mode off --path quest --resolution 1600x1000 --script res://tests/shots.gd
-## OUT is the folder to write to. ONLY=gif writes numbered frames of the turning drawing.
+## OUT is the folder to write to. ONLY=gif writes numbered frames of the turning drawing,
+## and ONLY=phone the artist's view at a phone's shape (use --resolution 500x1000).
 
 const DemoArt := preload("res://tests/art.gd")
 
@@ -53,6 +54,12 @@ func shoot() -> void:
 			var c := Vector3(0.02, 1.38, -1.25)
 			look(c + Vector3(sin(a) * 1.75, 0.12 + 0.12 * cos(i * TAU / 60.0), cos(a) * 1.75), c, 42.0)
 			await snap("f%03d.png" % i)
+		quit()
+		return
+
+	if OS.get_environment("ONLY") == "phone":
+		look(Vector3(-0.05, 1.5, 0.35), Vector3(0.05, 1.38, -1.25), 70.0)
+		await snap("phone.png")
 		quit()
 		return
 

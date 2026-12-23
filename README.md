@@ -1,54 +1,99 @@
-# WhiteSpace
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
+    <img src="docs/img/logo.svg" alt="WhiteSpace" width="420">
+  </picture>
+</p>
+<p align="center"><strong>Draw in the air. Guess out loud.</strong><br>A party game for one Meta Quest and a room full of phones.</p>
+<p align="center"><a href="https://cored3sign.github.io/WhiteSpace/">Project page</a> · <a href="#play-it-on-your-wi-fi">Play it</a> · <a href="#how-it-works">How it works</a></p>
+<p align="center"><img src="docs/img/sailboat.gif" alt="A sailboat drawn in 3D, turning" width="720"></p>
 
-A social VR drawing game. One player wears a Meta Quest 2 and draws in 3D with their hands. Everyone else watches on their phones, from the artist's point of view, and guesses.
+One person puts on the headset, gets a secret word and draws it in 3D. Everyone else scans a QR code, watches on their phone through the artist's eyes, and shouts out guesses. Phones need no app and no account.
 
-**Stage:** prototype. It runs on one computer on your home Wi-Fi.
+**Status:** in development. You can build it and play on your own Wi-Fi today. A public relay, a SideQuest beta and a Meta Horizon Store release are planned. Version 0.2.0 (controllers, rounds, smooth ink) passes its automated tests but hasn't been tried on a headset yet. The last version played on a Quest 2 is tagged `v0.1.0`; it uses hand tracking.
+
+| | |
+|---|---|
+| ![A round in progress, with the secret word and clock above the left hand](docs/img/round.png) | ![The clue shape menu, with a movie camera ready to place](docs/img/menu.png) |
+
+<sub>Pictures were taken from the app running on a computer, with stand-in controllers. On a Quest you see your own controllers.</sub>
+
+## Controls
+
+Look down at your hands and each button is labelled.
+
+| Control | What it does |
+|---|---|
+| Trigger | Hold to draw. Squeeze harder for a thicker line |
+| Stick forward, then let go | Jump to where you're aiming |
+| Stick left or right | Turn |
+| A or X | Clue shapes: sounds like, movie, book, arrow, song, plus |
+| B or Y | Undo. Hold to clear everything |
+| Menu (left hand) | Secret word, start and end a round |
+
+## Play it on your Wi-Fi
+
+You need Node 20 or later.
+
+```sh
+npm install
+npm start          # prints the lobby address, such as http://192.168.1.20:8787/
+```
+
+Open the lobby, choose **Create a room**, and let phones scan the QR code. On the headset, open WhiteSpace from **Library → Unknown Sources**, and enter the 6-digit code. The headset finds the server by itself. If your router blocks that, connect a USB cable and run `adb reverse tcp:8787 tcp:8787`.
+
+### Build and install the headset app
+
+You need Godot 4.3 with its Android export templates, JDK 17, and the Android SDK (build tools 34, platform 34). Turn on Developer Mode on the headset.
+
+```sh
+tools/fetch-openxr-vendors.sh     # the OpenXR plugin, checksum verified
+# In Godot, open quest/ and choose Project → Install Android Build Template
+cd quest
+godot --headless --xr-mode off --export-debug "Quest" ../build/WhiteSpace.apk
+adb install -r ../build/WhiteSpace.apk
+```
 
 ## How it works
 
 ```
-Phone browser ──QR──► lobby ──► viewer (three.js)
-                         ▲            ▲ strokes + head pose
-                         │ WebSocket  │
-                 Node server on the computer (port 8787, UDP 8788)
-                         │ WebSocket
-                         ▼
-          Quest 2: Godot app (OpenXR hand tracking)
+ phones ── QR link ──►  relay  ◄── 6-digit code ── headset (Godot, OpenXR)
+ three.js viewer        rooms       strokes and head pose, 15 times a second
 ```
 
-The headset doesn't stream video. It sends the 3D points of each line and where the player's head is, about 30 times a second. Each phone redraws the scene from that viewpoint, slightly smoothed, so lines stay sharp at any resolution.
+There's no video. The headset sends the pen points of each line and where the artist's head is. Phones rebuild the same smooth 3D ink and view it from the artist's position, so the picture is sharp on any screen.
 
-## Run the server
+- **Smooth ink:** points become one continuous tube along a B-spline, with tapered ends. The headset ([ink_tube.gd](quest/scripts/ink_tube.gd)) and the phones ([ink.js](web/ink.js)) use the same math, and a test compares them.
+- **High frame rates:** finished lines are packed together, so hundreds of strokes take a handful of draw calls. The headset aims for 90 frames a second and drops to a steady 72 if needed. Phones draw only when something changes.
+- **Two servers, one protocol:** a Node server for home Wi-Fi ([server/](server)) and a Cloudflare Worker for the internet ([relay/](relay)).
+
+## Run your own public relay
+
+It fits Cloudflare's free plan for small groups.
 
 ```sh
 npm install
-npm start          # prints the lobby URL, e.g. http://192.168.1.20:8787/
-npm test
+cd relay
+npm install
+npm test                 # runs locally, no account needed
+npx wrangler login
+npm run deploy           # prints the address
 ```
 
-Open the lobby, choose **Create a room**, and let phones scan the QR code.
+Then set `whitespace/relay_url` in `quest/project.godot` to that address and rebuild the headset app.
 
-## Build and install the Quest app
-
-Requirements: Godot 4.3, the Godot 4.3 Android export templates, JDK 17, and the Android SDK (build tools 34, platform 34). The headset needs Developer Mode turned on.
-
-The Godot OpenXR Vendors plugin isn't stored in this repo. Fetch it (v3.1.2, checksum verified), then install the Android build template from Godot's **Project → Install Android Build Template** menu:
+## Tests
 
 ```sh
-tools/fetch-openxr-vendors.sh
-cd quest
-godot --headless --export-debug "Quest 2" ../build/WhiteSpace.apk
-adb install -r ../build/WhiteSpace.apk
+npm test                               # rooms, server and ink
+GODOT=/path/to/godot tools/test-quest.sh   # the headset app, without a headset
+cd relay && npm test                   # the Cloudflare relay, locally
 ```
 
-On the headset, open WhiteSpace from **Library → Unknown Sources**. It finds the server by itself. If your router blocks that, plug in the USB cable and run `adb reverse tcp:8787 tcp:8787`.
+## Privacy
 
-## Playing
-
-- **Draw:** pinch your thumb and middle finger together. The line comes from the tip of your index finger.
-- **Keypad and buttons:** push a fingertip into a button to press it.
-- **Undo / Clear:** use the two buttons floating near your left side.
+No accounts, ads or analytics. The secret word never leaves the headset. [What a game uses](web/privacy.html).
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Third-party libraries keep their own licenses: three.js (MIT), ws (MIT), qrcode (MIT), Godot (MIT), Godot OpenXR Vendors (MIT).
+MIT. See [LICENSE](LICENSE). Libraries keep their own licenses: Godot, three.js, ws, qrcode and Godot OpenXR Vendors are all MIT. Meta Quest is a trademark of Meta Platforms, Inc., which isn't affiliated with this project.
