@@ -14,3 +14,8 @@ export_credentials.cfg
 
 # Third-party plugin binaries: fetch with tools/fetch-openxr-vendors.sh
 quest/addons/godotopenxrvendors/
+
+# Relay
+relay/public/
+.wrangler/
+.dev.vars

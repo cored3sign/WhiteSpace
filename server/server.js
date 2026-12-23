@@ -1,5 +1,6 @@
-// WhiteSpace prototype server: lobby + viewer pages, WebSocket relay, and a UDP
-// responder so the Quest app can find this machine on the local network.
+// WhiteSpace local server, for playing on home Wi-Fi and for development: lobby
+// and viewer pages, WebSocket relay, and a UDP responder so the Quest app can
+// find this machine. The public relay (relay/) follows the same protocol.
 //
 //   HTTP + WebSocket : PORT (default 8787)
 //   UDP discovery    : DISCOVERY_PORT (default 8788)
@@ -12,7 +13,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import QRCode from "qrcode";
-import { Room, LIMITS, makeCode, makeToken, TOKEN_RE, cleanName } from "./rooms.js";
+import {
+  Room, LIMITS, CODE_GUESSES, TOKEN_RE, makeCode, makeToken, countEvent, isLocked, cleanName,
+} from "./rooms.js";
 
 const PORT = Number(process.env.PORT) || 8787;
 const DISCOVERY_PORT = Number(process.env.DISCOVERY_PORT) || 8788;
@@ -68,14 +71,10 @@ function json(res, status, data) {
 }
 
 // ---------------------------------------------------------------- rooms
-// Each room has three keys, so knowing one doesn't grant another role:
-//   code      4 digits, typed on the headset keypad; pairs the headset only
-//   viewerId  long random id in the phones' QR link
-//   hostToken long random id the lobby page uses to poll room status
+// The keys are described in rooms.js.
 
 const rooms = new Map(); // code -> entry
 const byViewerId = new Map(); // viewerId -> entry
-const byHostToken = new Map(); // hostToken -> entry
 
 function roomInfo(entry) {
   return {
@@ -88,14 +87,14 @@ function roomInfo(entry) {
 function broadcast(entry, msg, { toQuest = false } = {}) {
   const data = JSON.stringify(msg);
   for (const v of entry.viewers) if (v.readyState === v.OPEN) v.send(data);
+  if (msg.t === "room") for (const h of entry.hosts) if (h.readyState === h.OPEN) h.send(data);
   const quest = entry.quest;
   if (toQuest && quest && quest.readyState === quest.OPEN) quest.send(data);
 }
 
 function deleteRoom(entry) {
-  rooms.delete(entry.room.code);
+  rooms.delete(entry.code);
   byViewerId.delete(entry.viewerId);
-  byHostToken.delete(entry.hostToken);
 }
 
 setInterval(() => {
@@ -103,27 +102,10 @@ setInterval(() => {
   for (const e of rooms.values()) {
     if (!e.quest && e.viewers.size === 0 && now - e.room.touched > LIMITS.roomIdleMs) deleteRoom(e);
   }
-  for (const [ip, f] of failures) if (now > f.until && now - f.first > FAIL_WINDOW_MS) failures.delete(ip);
+  for (const [ip, f] of failures) if (now > f.until && now - f.first > CODE_GUESSES.windowMs) failures.delete(ip);
 }, 60_000).unref();
 
-// Wrong headset codes: after FAIL_MAX misses in FAIL_WINDOW_MS, lock that address out.
-const FAIL_MAX = 5;
-const FAIL_WINDOW_MS = 60_000;
-const FAIL_LOCK_MS = 5 * 60_000;
-const failures = new Map(); // ip -> { count, first, until }
-
-function lockedOut(ip, now = Date.now()) {
-  const f = failures.get(ip);
-  return !!f && now < f.until;
-}
-
-function recordFailure(ip, now = Date.now()) {
-  let f = failures.get(ip);
-  if (!f || now - f.first > FAIL_WINDOW_MS) f = { count: 0, first: now, until: 0 };
-  f.count += 1;
-  if (f.count >= FAIL_MAX) f.until = now + FAIL_LOCK_MS;
-  failures.set(ip, f);
-}
+const failures = new Map(); // address -> wrong headset codes, see countEvent
 
 // ---------------------------------------------------------------- HTTP
 
@@ -133,23 +115,20 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && p === "/api/rooms") {
     if (!sameOrigin(req.headers.origin)) return json(res, 403, { error: "forbidden" });
-    const code = makeCode(rooms);
-    const entry = { room: new Room(code), quest: null, viewers: new Set(), viewerId: makeToken(), hostToken: makeToken() };
+    const code = makeCode((c) => rooms.has(c));
+    const entry = {
+      code, room: new Room(), quest: null, viewers: new Set(), hosts: new Set(),
+      viewerId: makeToken(), resumeKey: makeToken(),
+    };
     rooms.set(code, entry);
     byViewerId.set(entry.viewerId, entry);
-    byHostToken.set(entry.hostToken, entry);
     const joinUrl = `http://${lanAddress()}:${PORT}/r/${entry.viewerId}`;
     const qr = await QRCode.toString(joinUrl, { type: "svg", margin: 1 });
-    return json(res, 201, { code, joinUrl, qr, hostToken: entry.hostToken });
-  }
-
-  const m = p.match(/^\/api\/rooms\/([A-Za-z0-9_-]{22})$/);
-  if (req.method === "GET" && m) {
-    const e = byHostToken.get(m[1]);
-    return e ? json(res, 200, roomInfo(e)) : json(res, 404, { error: "no such room" });
+    return json(res, 201, { code, joinUrl, qr });
   }
 
   if (req.method !== "GET") return notFound(res);
+  if (p === "/privacy") return sendFile(res, WEB, "privacy.html");
   if (p === "/") return sendFile(res, WEB, "lobby.html");
   if (p.startsWith("/r/") && TOKEN_RE.test(p.slice(3))) return sendFile(res, WEB, "viewer.html");
   if (p.startsWith("/vendor/three/")) return sendFile(res, THREE, p.slice("/vendor/three/".length));
@@ -170,7 +149,7 @@ function sameOrigin(origin) {
 const wss = new WebSocketServer({
   server,
   path: "/ws",
-  maxPayload: 64 * 1024,
+  maxPayload: LIMITS.maxFrameBytes,
   verifyClient: ({ origin }) => sameOrigin(origin),
 });
 
@@ -185,29 +164,37 @@ wss.on("connection", (ws, req) => {
     ws.close(4000, msg);
   };
 
+  const sendSnapshot = (entry) => {
+    for (const part of entry.room.snapshot()) ws.send(JSON.stringify(part));
+  };
+
   if (role === "quest") {
-    if (lockedOut(ip)) return fail("Too many wrong codes. Wait a few minutes and try again.");
+    if (isLocked(failures.get(ip))) return fail("Too many wrong codes. Wait a few minutes and try again.");
     const entry = rooms.get(key);
     if (!entry) {
-      recordFailure(ip);
+      failures.set(ip, countEvent(failures.get(ip), CODE_GUESSES));
       return fail("No room with that code. Create one in the lobby first.");
     }
     if (entry.quest && entry.quest.readyState === entry.quest.OPEN) {
-      return fail("A headset is already drawing in this room.");
+      // Only the headset that already holds the room may replace its own dropped connection.
+      if (q.get("resume") !== entry.resumeKey) return fail("A headset is already drawing in this room.");
+      entry.quest.close(4001, "replaced");
     }
     entry.quest = ws;
-    ws.send(JSON.stringify({ t: "joined", code: key, viewers: entry.viewers.size }));
-    ws.send(JSON.stringify(entry.room.snapshot())); // so a reconnecting headset can redraw
+    ws.send(JSON.stringify({ t: "joined", resume: entry.resumeKey }));
+    sendSnapshot(entry); // so a reconnecting headset can compare drawings
     broadcast(entry, roomInfo(entry), { toQuest: true });
 
     ws.on("message", (data) => {
-      let msg;
-      try { msg = JSON.parse(data); } catch { return; }
-      const out = entry.room.apply(msg);
-      if (out) broadcast(entry, out);
+      if (entry.quest !== ws) return;
+      let frame;
+      try { frame = JSON.parse(data); } catch { return; }
+      const out = entry.room.applyFrame(frame);
+      if (out.length) broadcast(entry, out);
     });
     ws.on("close", () => {
-      if (entry.quest === ws) entry.quest = null;
+      if (entry.quest !== ws) return;
+      entry.quest = null;
       broadcast(entry, roomInfo(entry));
     });
     return;
@@ -219,13 +206,24 @@ wss.on("connection", (ws, req) => {
     if (entry.viewers.size >= LIMITS.maxViewers) return fail("This room is full.");
     ws.name = cleanName(q.get("name"));
     entry.viewers.add(ws);
-    ws.send(JSON.stringify(entry.room.snapshot()));
+    sendSnapshot(entry);
     broadcast(entry, roomInfo(entry), { toQuest: true });
     ws.on("close", () => {
       entry.viewers.delete(ws);
       entry.room.touched = Date.now();
       broadcast(entry, roomInfo(entry), { toQuest: true });
     });
+    return;
+  }
+
+  // The lobby page: hears who is in the room, and nothing else.
+  if (role === "host") {
+    const entry = TOKEN_RE.test(key) ? byViewerId.get(key) : undefined;
+    if (!entry) return fail("This room has ended.");
+    if (entry.hosts.size >= LIMITS.maxHosts) return fail("This room is open in too many tabs.");
+    entry.hosts.add(ws);
+    ws.send(JSON.stringify(roomInfo(entry)));
+    ws.on("close", () => entry.hosts.delete(ws));
     return;
   }
 
