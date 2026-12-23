@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Room, LIMITS, makeCode, cleanName } from "./rooms.js";
+import { Room, LIMITS, makeCode, makeToken, TOKEN_RE, cleanName } from "./rooms.js";
 
 test("a stroke is begun, extended and ended", () => {
   const r = new Room("1234");
@@ -51,7 +51,7 @@ test("stroke and point limits hold", () => {
 test("room codes are 4 digits and unique", () => {
   const taken = new Map([["0000", 1]]);
   let calls = 0;
-  const rand = () => (calls++ === 0 ? 0 : 0.4321); // first try collides with 0000
+  const rand = () => (calls++ === 0 ? 0 : 4321); // first try collides with 0000
   assert.equal(makeCode(taken, rand), "4321");
   assert.match(makeCode(new Map()), /^\d{4}$/);
 });
@@ -60,4 +60,10 @@ test("names are cleaned", () => {
   assert.equal(cleanName("  Ada <script> "), "Ada script");
   assert.equal(cleanName(""), "Guest");
   assert.equal(cleanName("x".repeat(40)).length, 20);
+});
+
+test("tokens are long, random and URL-safe", () => {
+  const a = makeToken(), b = makeToken();
+  assert.match(a, TOKEN_RE);
+  assert.notEqual(a, b);
 });

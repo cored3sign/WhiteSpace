@@ -15,9 +15,16 @@ A social VR drawing game for small groups at home. One player draws volumetric b
 - `web/`: `lobby.html`, `viewer.html`, `style.css`
 - `quest/`: Godot project. `scripts/main.gd` (flow, hands, network), `stroke_canvas.gd`, `poke_button.gd`
 
+## Room keys (security)
+- `code`: 4 digits from a secure random generator, typed on the headset keypad. It pairs the **headset only**. After 5 misses in a minute, that address is locked out for 5 minutes. A live headset can't be replaced.
+- `viewerId`: 128-bit random id in the phones' QR link (`/r/<viewerId>`). It grants viewing only.
+- `hostToken`: 128-bit random id the lobby uses to poll `GET /api/rooms/<hostToken>`.
+- Browser requests (room creation, WebSocket upgrade) must come from the server's own origin. The Quest app sends no Origin header.
+- Never put `code` in viewer links or in messages sent to viewers.
+
 ## Protocol (JSON text frames)
 - Quest → server: `begin {id}`, `pts {id, p:[x,y,z,…]}`, `end {id}`, `pose {p:[x,y,z], q:[x,y,z,w]}`, `undo`, `clear`
-- Server → viewers: the same, with `undo` sent as `remove {id}`, plus `snapshot {strokes, pose}` and `room {code, quest, viewers}`
+- Server → viewers: the same, with `undo` sent as `remove {id}`, plus `snapshot {strokes, pose}` and `room {quest, viewers}`
 - Server → Quest: `joined {code}`, `snapshot`, `room`, `error {msg}`
 - Discovery: Quest broadcasts `WHITESPACE_DISCOVER` to UDP 8788; the server replies `WHITESPACE_HERE <port>`.
 - Coordinates: metres, Godot/three.js axes (right-handed, Y up, -Z forward).

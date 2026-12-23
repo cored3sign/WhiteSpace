@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import QRCode from "qrcode";
-import { Room, LIMITS, makeCode, cleanName } from "./rooms.js";
+import { Room, LIMITS, makeCode, makeToken, TOKEN_RE, cleanName } from "./rooms.js";
 
 const PORT = Number(process.env.PORT) || 8787;
 const DISCOVERY_PORT = Number(process.env.DISCOVERY_PORT) || 8788;
@@ -68,13 +68,18 @@ function json(res, status, data) {
 }
 
 // ---------------------------------------------------------------- rooms
+// Each room has three keys, so knowing one doesn't grant another role:
+//   code      4 digits, typed on the headset keypad; pairs the headset only
+//   viewerId  long random id in the phones' QR link
+//   hostToken long random id the lobby page uses to poll room status
 
-const rooms = new Map(); // code -> { room, quest: ws|null, viewers: Set<ws> }
+const rooms = new Map(); // code -> entry
+const byViewerId = new Map(); // viewerId -> entry
+const byHostToken = new Map(); // hostToken -> entry
 
 function roomInfo(entry) {
   return {
     t: "room",
-    code: entry.room.code,
     quest: !!entry.quest,
     viewers: [...entry.viewers].map((v) => v.name),
   };
@@ -87,12 +92,38 @@ function broadcast(entry, msg, { toQuest = false } = {}) {
   if (toQuest && quest && quest.readyState === quest.OPEN) quest.send(data);
 }
 
+function deleteRoom(entry) {
+  rooms.delete(entry.room.code);
+  byViewerId.delete(entry.viewerId);
+  byHostToken.delete(entry.hostToken);
+}
+
 setInterval(() => {
   const now = Date.now();
-  for (const [code, e] of rooms) {
-    if (!e.quest && e.viewers.size === 0 && now - e.room.touched > LIMITS.roomIdleMs) rooms.delete(code);
+  for (const e of rooms.values()) {
+    if (!e.quest && e.viewers.size === 0 && now - e.room.touched > LIMITS.roomIdleMs) deleteRoom(e);
   }
+  for (const [ip, f] of failures) if (now > f.until && now - f.first > FAIL_WINDOW_MS) failures.delete(ip);
 }, 60_000).unref();
+
+// Wrong headset codes: after FAIL_MAX misses in FAIL_WINDOW_MS, lock that address out.
+const FAIL_MAX = 5;
+const FAIL_WINDOW_MS = 60_000;
+const FAIL_LOCK_MS = 5 * 60_000;
+const failures = new Map(); // ip -> { count, first, until }
+
+function lockedOut(ip, now = Date.now()) {
+  const f = failures.get(ip);
+  return !!f && now < f.until;
+}
+
+function recordFailure(ip, now = Date.now()) {
+  let f = failures.get(ip);
+  if (!f || now - f.first > FAIL_WINDOW_MS) f = { count: 0, first: now, until: 0 };
+  f.count += 1;
+  if (f.count >= FAIL_MAX) f.until = now + FAIL_LOCK_MS;
+  failures.set(ip, f);
+}
 
 // ---------------------------------------------------------------- HTTP
 
@@ -101,48 +132,71 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
 
   if (req.method === "POST" && p === "/api/rooms") {
+    if (!sameOrigin(req.headers.origin)) return json(res, 403, { error: "forbidden" });
     const code = makeCode(rooms);
-    rooms.set(code, { room: new Room(code), quest: null, viewers: new Set() });
-    const joinUrl = `http://${lanAddress()}:${PORT}/r/${code}`;
+    const entry = { room: new Room(code), quest: null, viewers: new Set(), viewerId: makeToken(), hostToken: makeToken() };
+    rooms.set(code, entry);
+    byViewerId.set(entry.viewerId, entry);
+    byHostToken.set(entry.hostToken, entry);
+    const joinUrl = `http://${lanAddress()}:${PORT}/r/${entry.viewerId}`;
     const qr = await QRCode.toString(joinUrl, { type: "svg", margin: 1 });
-    return json(res, 201, { code, joinUrl, qr });
+    return json(res, 201, { code, joinUrl, qr, hostToken: entry.hostToken });
   }
 
-  const m = p.match(/^\/api\/rooms\/(\d{4})$/);
+  const m = p.match(/^\/api\/rooms\/([A-Za-z0-9_-]{22})$/);
   if (req.method === "GET" && m) {
-    const e = rooms.get(m[1]);
+    const e = byHostToken.get(m[1]);
     return e ? json(res, 200, roomInfo(e)) : json(res, 404, { error: "no such room" });
   }
 
   if (req.method !== "GET") return notFound(res);
   if (p === "/") return sendFile(res, WEB, "lobby.html");
-  if (/^\/r\/\d{4}$/.test(p)) return sendFile(res, WEB, "viewer.html");
+  if (p.startsWith("/r/") && TOKEN_RE.test(p.slice(3))) return sendFile(res, WEB, "viewer.html");
   if (p.startsWith("/vendor/three/")) return sendFile(res, THREE, p.slice("/vendor/three/".length));
   if (p.startsWith("/static/")) return sendFile(res, WEB, p.slice("/static/".length));
   notFound(res);
 });
 
+// Browsers send an Origin header; only our own pages may connect or create rooms.
+// The Quest app is a native client and sends none.
+function sameOrigin(origin) {
+  if (!origin) return true;
+  const allowed = new Set([`http://${lanAddress()}:${PORT}`, `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
+  return allowed.has(origin);
+}
+
 // ---------------------------------------------------------------- WebSocket
 
-const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 64 * 1024 });
+const wss = new WebSocketServer({
+  server,
+  path: "/ws",
+  maxPayload: 64 * 1024,
+  verifyClient: ({ origin }) => sameOrigin(origin),
+});
 
 wss.on("connection", (ws, req) => {
   ws.on("error", (err) => console.warn(`WebSocket error: ${err.message}`));
   const q = new URL(req.url, "http://x").searchParams;
   const role = q.get("role");
-  const code = q.get("room") ?? "";
-  const entry = rooms.get(code);
+  const key = q.get("room") ?? "";
+  const ip = req.socket.remoteAddress ?? "";
   const fail = (msg) => {
     ws.send(JSON.stringify({ t: "error", msg }));
     ws.close(4000, msg);
   };
 
-  if (!entry) return fail("No room with that code. Create one in the lobby first.");
-
   if (role === "quest") {
-    if (entry.quest && entry.quest !== ws) entry.quest.close(4001, "Another headset joined this room.");
+    if (lockedOut(ip)) return fail("Too many wrong codes. Wait a few minutes and try again.");
+    const entry = rooms.get(key);
+    if (!entry) {
+      recordFailure(ip);
+      return fail("No room with that code. Create one in the lobby first.");
+    }
+    if (entry.quest && entry.quest.readyState === entry.quest.OPEN) {
+      return fail("A headset is already drawing in this room.");
+    }
     entry.quest = ws;
-    ws.send(JSON.stringify({ t: "joined", code, viewers: entry.viewers.size }));
+    ws.send(JSON.stringify({ t: "joined", code: key, viewers: entry.viewers.size }));
     ws.send(JSON.stringify(entry.room.snapshot())); // so a reconnecting headset can redraw
     broadcast(entry, roomInfo(entry), { toQuest: true });
 
@@ -160,6 +214,8 @@ wss.on("connection", (ws, req) => {
   }
 
   if (role === "viewer") {
+    const entry = TOKEN_RE.test(key) ? byViewerId.get(key) : undefined;
+    if (!entry) return fail("This room has ended. Ask the host for a new QR code.");
     if (entry.viewers.size >= LIMITS.maxViewers) return fail("This room is full.");
     ws.name = cleanName(q.get("name"));
     entry.viewers.add(ws);

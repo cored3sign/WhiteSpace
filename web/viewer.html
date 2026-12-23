@@ -17,7 +17,7 @@
 <body class="viewer">
   <form id="name-form" class="sheet">
     <h1>WhiteSpace</h1>
-    <p class="lede">Room <strong id="room-code"></strong></p>
+    <p class="lede">Join the game and watch the artist draw.</p>
     <label for="name">Your name</label>
     <input id="name" maxlength="20" autocomplete="nickname" required>
     <button class="primary">Watch</button>
@@ -35,8 +35,7 @@
     import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 
     const $ = (id) => document.getElementById(id);
-    const code = location.pathname.split("/").pop();
-    $("room-code").textContent = code;
+    const viewerId = location.pathname.split("/").pop();
     $("name").value = localStorage.getItem("ws-name") ?? "";
 
     // ---------------------------------------------------------- scene
@@ -93,7 +92,7 @@
     let ws;
     function connect(name) {
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${proto}://${location.host}/ws?role=viewer&room=${code}&name=${encodeURIComponent(name)}`);
+      ws = new WebSocket(`${proto}://${location.host}/ws?role=viewer&room=${viewerId}&name=${encodeURIComponent(name)}`);
       ws.onmessage = (ev) => handle(JSON.parse(ev.data));
       ws.onclose = (ev) => {
         if (ev.code === 4000) return; // the server told us why; don't retry

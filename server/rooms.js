@@ -1,3 +1,5 @@
+import { randomBytes, randomInt } from "node:crypto";
+
 // Room state for WhiteSpace. Pure logic, no networking, so it can be unit tested.
 //
 // A room holds the drawing (a list of 3D strokes) and the latest head pose of the
@@ -77,14 +79,22 @@ export class Room {
   }
 }
 
-// 4-digit numeric codes: easy to type on the Quest's floating keypad.
-export function makeCode(existing, rand = Math.random) {
+// 4-digit numeric codes, typed on the Quest's floating keypad. They only pair
+// the headset; phones get a separate long random link (makeToken).
+export function makeCode(existing, rand = () => randomInt(0, 10000)) {
   for (let i = 0; i < 1000; i++) {
-    const code = String(Math.floor(rand() * 10000)).padStart(4, "0");
+    const code = String(rand()).padStart(4, "0");
     if (!existing.has(code)) return code;
   }
   throw new Error("no free room codes");
 }
+
+// Unguessable ids for links that are never typed (viewer QR link, lobby polling).
+export function makeToken() {
+  return randomBytes(16).toString("base64url");
+}
+
+export const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
 
 export function cleanName(name) {
   const s = String(name ?? "").replace(/[^\p{L}\p{N} _.-]/gu, "").trim().slice(0, 20);
