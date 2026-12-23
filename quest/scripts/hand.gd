@@ -25,10 +25,11 @@ const BUTTONS_TOUCH_PLUS := {  # Quest 3 and 3S, without the ring
 	"by": Vector3(-0.0127, 0.0015, -0.0285), "trigger": Vector3(-0.0096, -0.0245, -0.0352),
 	"menu": Vector3(0.010, 0.0105, -0.013),
 }
+# Labels stand in a column on the outer side of each hand, so the two hands' labels
+# never cross.
 const LABEL_AT := {
-	"stick": Vector3(0.062, 0.016, -0.052), "by": Vector3(-0.066, 0.012, -0.046),
-	"ax": Vector3(-0.066, 0.030, -0.008), "trigger": Vector3(-0.004, -0.012, -0.112),
-	"menu": Vector3(0.062, 0.034, 0.002),
+	"trigger": Vector3(-0.004, -0.012, -0.112), "by": Vector3(0.055, 0.014, -0.078), "stick": Vector3(0.062, 0.016, -0.046),
+	"ax": Vector3(0.062, 0.026, -0.014), "menu": Vector3(0.058, 0.036, 0.018),
 }
 
 var side := "right"
@@ -151,7 +152,7 @@ func set_callouts(texts: Dictionary) -> void:
 ## Shows the callouts while the player looks down at this controller.
 func update_callouts(camera: Transform3D, busy: bool, delta: float) -> void:
 	var to := grip.global_position - camera.origin
-	var looking := to.length() < 0.9 and to.y < -0.12 and to.normalized().dot(-camera.basis.z) > (0.84 if _shown > 0.5 else 0.88)
+	var looking := to.length() < 0.9 and to.y < -0.12 and to.normalized().dot(-camera.basis.z) > (0.91 if _shown > 0.5 else 0.94)
 	_shown = move_toward(_shown, 1.0 if looking and not busy else 0.0, delta * 6.0)
 	_lines.visible = _shown > 0.01
 	if not _lines.visible:

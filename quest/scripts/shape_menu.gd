@@ -1,9 +1,9 @@
 class_name ShapeMenu
 extends Node3D
-## A ring of clue shapes around one hand. Tilt the stick toward a shape to choose
+## A ring of clue shapes beside one hand. Tilt the stick toward a shape to choose
 ## it; a preview shows at the pen tip; pull the trigger to place it.
 
-const RADIUS := 0.095
+const RADIUS := 0.08
 
 var hand: Hand
 var chosen := 0
@@ -29,13 +29,18 @@ func _ready() -> void:
 		add_child(item)
 		_items.append(item)
 		_previews.append(ClueShapes.mesh(ClueShapes.NAMES[i], ClueShapes.SIZE, ClueShapes.WIDTH * InkTube.MAX_RADIUS))
-	_hint.font_size = 44
-	_hint.pixel_size = 0.0004
+	var help := Label3D.new()
+	help.text = "Tilt the stick to choose\nTrigger: place it"
+	for label: Label3D in [_hint, help]:
+		label.font_size = 48
+		label.outline_modulate = Color.WHITE
+		label.outline_size = 12
+		add_child(label)
+	_hint.pixel_size = 0.0003
 	_hint.modulate = Color(0.05, 0.05, 0.05)
-	_hint.outline_modulate = Color.WHITE
-	_hint.outline_size = 12
-	_hint.position = Vector3(0, RADIUS + 0.05, 0)
-	add_child(_hint)
+	help.pixel_size = 0.00024
+	help.modulate = Color(0.4, 0.4, 0.42)
+	help.position.y = -RADIUS - 0.055
 	_preview.material_override = pale
 	_preview.top_level = true
 	add_child(_preview)
@@ -60,7 +65,8 @@ func update(camera: Transform3D) -> void:
 		if pick != chosen:
 			chosen = pick
 			hand.pulse(0.2, 0.01)
-	var centre := hand.grip.global_position + Vector3.UP * 0.03
+	var outward := camera.basis.x * (1.0 if hand.side == "right" else -1.0)
+	var centre := hand.tip + outward * 0.24
 	global_transform = Transform3D(Basis.looking_at(centre - camera.origin), centre)
 	for i in _items.size():
 		_items[i].scale = Vector3.ONE * (1.45 if i == chosen else 1.0)

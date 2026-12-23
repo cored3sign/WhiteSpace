@@ -10,5 +10,5 @@ void vertex() {
 
 void fragment() {
 	float spot = 1.0 - smoothstep(0.011, 0.012 + fwidth(length(at)), length((fract(at * 2.0) - 0.5) * 0.5));
-	ALBEDO = vec3(1.0 - 0.34 * spot * (1.0 - smoothstep(2.0, 9.0, length(at))));
+	ALBEDO = vec3(1.0 - 0.2 * spot * (1.0 - smoothstep(2.0, 9.0, length(at))));
 }

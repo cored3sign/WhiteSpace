@@ -601,11 +601,11 @@ func _update_callouts() -> void:
 		var texts := {"trigger": "Select"}
 		if state == State.DRAWING:
 			if shapes.hand == hand:
-				texts = {"trigger": "Place it", "stick": "Choose a shape", "ax": a + "  Close"}
+				texts = {}  # the menu explains itself
 			else:
 				texts = {
-					"trigger": "Hold to draw", "stick": "Forward: move\nSideways: turn",
-					"ax": a + "  Clue shapes", "by": b + "  Undo\nHold: clear all", "menu": "Secret word",
+					"trigger": "Hold to draw", "stick": "Move and turn", "ax": a + "  Clue shapes",
+					"by": b + "  Undo (hold: clear)", "menu": "Secret word",
 				}
 		hand.set_callouts(texts)
 
