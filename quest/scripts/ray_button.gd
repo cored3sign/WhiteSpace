@@ -8,6 +8,7 @@ signal pressed(value: String)
 static var all: Array[RayButton] = []  # every button in the scene, for pointing
 
 var value := ""
+var note := -1  # its place in a row of choices, for its sound
 var quiet := false  # a panel's backing: it stops the ray, and does nothing
 var size := Vector2(0.07, 0.055)
 
@@ -87,6 +88,10 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	all.erase(self)
+
+
+func is_strong() -> bool:
+	return _strong
 
 
 func set_strong(on: bool) -> void:

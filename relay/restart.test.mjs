@@ -42,7 +42,7 @@ test("a round survives a restart of the relay", async () => {
     const maya = open({ role: "viewer", room, name: "Maya" });
     await maya.until((m) => m.t === "snapshot");
     quest.send([
-      { t: "scene", name: "city" }, { t: "tint", name: "night" },
+      { t: "scene", name: "city", look: 2 }, { t: "tint", name: "night" },
       { t: "begin", id: 1, c: "red" }, { t: "pts", id: 1, p: PT }, { t: "end", id: 1 },
       { t: "begin", id: 2 }, { t: "pts", id: 2, p: PT }, { t: "end", id: 2 },
     ]);
@@ -53,7 +53,7 @@ test("a round survives a restart of the relay", async () => {
     const again = open({ role: "viewer", room, name: "Maya" });
     const snap = await again.until((m) => m.t === "snapshot");
     assert.deepEqual(snap.strokes, [{ id: 1, g: 1, p: PT, c: "red" }, { id: 2, g: 2, p: PT }]);
-    assert.deepEqual([snap.scene, snap.tint, snap.round.state, snap.round.turn, snap.round.level], ["city", "night", "on", 1, "hard"]);
+    assert.deepEqual([snap.scene, snap.look, snap.tint, snap.round.state, snap.round.turn, snap.round.level], ["city", 2, "night", "on", 1, "hard"]);
     assert.ok(snap.round.left <= Math.ceil(SECONDS - (Date.now() - startedAt) / 1000) + 1, `${snap.round.left} s left`);
     const back = open({ role: "quest", v: 5, room, resume });
     assert.equal((await back.until((m) => m.t === "snapshot")).round.word, word);

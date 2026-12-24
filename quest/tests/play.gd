@@ -114,8 +114,42 @@ func play() -> void:
 	outside("stop-relay")
 	await until(func() -> bool: return game.finder.trouble_kind == "offline")
 	check(game.finder.trouble_kind == "offline" and game.status.visible and game.status.text.contains("isn’t online") and not listed("Zoe"), "both stop, and it says so")
+
+	# No rooms, so doodle alone. A sign says when one opens, and the doodle is kept.
+	await click(right, game.lobby.link_button("doodle"))
+	check(game.state == game.State.DRAWING and game.alone and not game.lobby.visible and not game.room_sign.visible, "doodling without a room")
+	await draw_line(right)
+	check(game.canvas.finished().size() == 1, "drew a line alone")
+	await open_pad(left)
+	check(game.pad.button("menu")._label.text == "Main menu" and not game.pad.button("new").visible and not game.pad.button("leave").visible and game.pad._watching.text == "", "the pad has no game on it")
+	left.squeeze = 0.0
+	await process_frame
 	outside("start-both")
 	await until(func() -> bool: return listed("Robin") and listed("Zoe"))
+	await until(func() -> bool: return not game.status.visible)
+	await process_frame
+	check(game.room_sign.visible and game.room_sign.text() == "2 rooms are open", "a sign says that rooms are open")
+	check(game.state == game.State.DRAWING and game.canvas.finished().size() == 1, "without interrupting")
+	await open_pad(left)
+	check(game.pad.button("menu")._label.text == "Join a room", "and the pad leads there")
+	await click(left, game.pad.button("menu"))
+	left.squeeze = 0.0
+	await process_frame
+	check(game.state == game.State.LOBBY and game.lobby.visible and not game.room_sign.visible and listed("Robin") and game.canvas.finished().size() == 1, "the menu has the rooms, and the doodle is still there")
+	await click(right, game.lobby.link_button("doodle"))
+	check(game.state == game.State.DRAWING and game.status.visible and not game.room_sign.visible and game.canvas.finished().size() == 1, "keep doodling, and the sign waits for the message to go")
+	game._undo()
+	check(game.canvas.is_empty(), "undo still works")
+	game._redo()
+	await open_pad(left)
+	await click(left, game.pad.button("menu"))
+	left.squeeze = 0.0
+	game._connecting()
+	game._on_joining_failed("no-room", "No such room")
+	check(game.state == game.State.LOBBY and game.status.text == "No such room" and game.canvas.finished().size() == 1, "a wrong code doesn’t lose the doodle")
+	game._set_status("")
+	for hand in [left, right]:
+		hand.aim.global_position = Vector3(0.2 if hand == right else -0.2, 1.3, -0.2)
 	check(listed("Robin") and listed("Zoe") and game.finder.trouble_kind == "" and not game.status.visible, "they come back by themselves")
 	for place: RoomFinder.Place in [game.finder._home, game.finder._net]:
 		place.link.ask_after = 2.0
@@ -128,12 +162,14 @@ func play() -> void:
 	check(listed("Robin"), "and found again")
 	await click(right, game.lobby.scene_button("park"))
 	await click(right, game.lobby.tint_button("butter"))
+	await until(func() -> bool: return not game.scenery.is_loading())
 	check(game.scenery.current == "park" and game.scenery.mesh != null and game.tint == "butter", "chose the park, in butter")
 	await click(right, game.lobby.scene_button("room"))
 	await click(right, game.lobby.tint_button("night"))
 	check(game.scenery.current == "room" and game.scenery.mesh == null and not game.ground.visible and root.transparent_bg and game._env.background_color.a == 0.0, "my room: no floor or scenery, and see-through in any color")
 	await click(right, game.lobby.scene_button("park"))
 	await click(right, game.lobby.tint_button("butter"))
+	await until(func() -> bool: return not game.scenery.is_loading())
 	check(game.scenery.mesh != null and game.ground.visible and not root.transparent_bg and game._env.background_color == Tints.ALL.butter.space, "leaving it brings the white space back")
 	await wait(0.2)
 	check(left._lines.visible and right._lines.visible and left._labels.trigger.text == "Select", "callouts show in the lobby")
@@ -161,6 +197,7 @@ func play() -> void:
 	check(int(game.lobby._number.text) >= 10, "shows a number to compare: %s" % game.lobby._number.text)
 	await until(arrived)
 	check(arrived() and game.turns.next.has("word"), "let in, and offered a word")
+	check(not game.alone and game.canvas.is_empty() and not game.room_sign.visible and game.pad.button("new").visible and not game.pad.button("menu").visible, "the doodle makes way for the room")
 	if failed:
 		quit(1)  # nothing after this could work
 		return

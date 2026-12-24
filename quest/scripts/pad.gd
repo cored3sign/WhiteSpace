@@ -9,6 +9,7 @@ signal tint_chosen(tint: String)
 signal stroke_chosen(stroke: String)
 signal shape_chosen(shape: String)
 signal leaving
+signal menu_wanted  # from doodling alone, back to the first menu
 signal card_wanted  # show the word card
 
 const SIZE := Vector2(0.5, 0.36)
@@ -16,6 +17,7 @@ const COLORS := ["0b6e5a", "8a3fb0", "b8471b", "1f5fa8", "a32a55", "5a6b12", "6a
 
 var hand: Hand  # the one holding it open
 
+var _speaker := SpeakerButton.new()
 var _pages := {}  # name -> Node3D
 var _buttons := {}
 var _faces: Array[MeshInstance3D] = []
@@ -24,6 +26,7 @@ var _clock := Label3D.new()
 var _question := Label3D.new()
 var _question_for := ""
 var _playing := false
+var _alone := false
 
 
 func _ready() -> void:
@@ -58,6 +61,9 @@ func _ready() -> void:
 		def[0].position = Vector3(def[1], 0.143, 0)
 		_pages.main.add_child(def[0])
 
+	_speaker.build().position = Vector3(0.085, 0.143, 0)
+	_pages.main.add_child(_speaker)
+
 	# The game
 	_button("main", "new", "New clue", Vector2(-0.18, 0.085), 0.115, true)
 	_button("main", "scene", "Scene", Vector2(-0.06, 0.085), 0.115)
@@ -65,6 +71,8 @@ func _ready() -> void:
 	_button("main", "stroke", "Stroke", Vector2(0.18, 0.085), 0.115)
 	_button("main", "won", "They got it!", Vector2(-0.1, 0.02), 0.27, true)
 	_button("main", "leave", "Leave room", Vector2(0.14, 0.02), 0.19)
+	_button("main", "menu", "", Vector2(0, 0.02), 0.355)
+	show_alone(false)
 
 	# Clue shapes
 	var line := MeshInstance3D.new()
@@ -85,6 +93,7 @@ func _ready() -> void:
 		icon.material_override = black
 		icon.position.z = 0.004
 		b.add_child(icon)
+		b.note = i
 		var hint := _label(34, 0.00036)
 		hint.text = ClueShapes.HINTS[shape]
 		hint.modulate = Color(0.36, 0.36, 0.39)
@@ -93,15 +102,16 @@ func _ready() -> void:
 
 	var scenes := Scenery.offered()
 	for i in scenes.size():
-		_button("scene", "scene:" + scenes[i], Scenery.TITLES[scenes[i]], Vector2(-0.155 + i % 3 * 0.155, 0.075 - i / 3 * 0.075), 0.145)
+		_button("scene", "scene:" + scenes[i], Scenery.TITLES[scenes[i]], Vector2(-0.155 + i % 3 * 0.155, 0.075 - i / 3 * 0.075), 0.145).note = i
 	var tints := Tints.ALL.keys()
 	for i in tints.size():
 		var t: Dictionary = Tints.ALL[tints[i]]
 		var b := _button("tint", "tint:" + tints[i], t.title, Vector2(-0.17 + i % 4 * 0.1133, 0.075 - i / 4 * 0.075), 0.105)
+		b.note = i
 		b.paint(t.space if tints[i] != "white" else Color(0.96, 0.96, 0.96), t.ink)
 	var strokes := [""] + Tints.STROKES.keys()
 	for i in strokes.size():
-		_button("stroke", "stroke:" + strokes[i], "", Vector2(-0.17 + i % 4 * 0.1133, 0.075 - i / 4 * 0.075), 0.105)
+		_button("stroke", "stroke:" + strokes[i], "", Vector2(-0.17 + i % 4 * 0.1133, 0.075 - i / 4 * 0.075), 0.105).note = i
 	for page in ["scene", "tint", "stroke"]:
 		var title := _label(64, 0.0005)
 		title.text = {"scene": "Scene", "tint": "Space color", "stroke": "Stroke color"}[page]
@@ -115,6 +125,10 @@ func _ready() -> void:
 	_button("ask", "yes", "", Vector2(-0.1, -0.03), 0.18, true)
 	_button("ask", "no", "", Vector2(0.1, -0.03), 0.18)
 	_show("main")
+
+
+func speaker() -> SpeakerButton:
+	return _speaker
 
 
 func button(which: String) -> RayButton:
@@ -152,6 +166,23 @@ func mark(scene: String, tint: String, stroke: String) -> void:
 		_buttons["stroke:" + s].say(("• " if s == stroke else "") + (Tints.STROKES[s].title if s != "" else "Auto"))
 
 
+## Doodling without a room: no game, and a way to the rooms instead.
+func show_alone(alone: bool, rooms := []) -> void:
+	_alone = alone
+	_buttons.new.visible = not alone
+	_buttons.leave.visible = not alone
+	_buttons.won.visible = _playing and not alone
+	_buttons.menu.visible = alone
+	_buttons.menu.say("Main menu" if rooms.is_empty() else "Join a room")
+	_buttons.menu.set_strong(not rooms.is_empty())
+	var x := -0.12 if alone else -0.06
+	for which in ["scene", "tint", "stroke"]:
+		_buttons[which].position.x = x
+		x += 0.12
+	if alone:
+		show_people([])
+
+
 func show_people(names: Array) -> void:
 	for i in 3:
 		_faces[i].visible = names.size() <= 3 and i < names.size()
@@ -159,7 +190,7 @@ func show_people(names: Array) -> void:
 			var face := badge(names[i])
 			(_faces[i].material_override as ShaderMaterial).set_shader_parameter("fill", face[1])
 			_faces[i].get_node("Letter").text = face[0]
-	_watching.text = "Nobody is watching yet" if names.is_empty() else "%d watching" % names.size() if names.size() > 3 else ""
+	_watching.text = "" if _alone else "Nobody is watching yet" if names.is_empty() else "%d watching" % names.size() if names.size() > 3 else ""
 
 
 ## A letter and a color for a name, the same as on the phones.
@@ -205,6 +236,7 @@ func _press(action: String) -> void:
 				asked.emit("new")
 				card_wanted.emit()
 		"won": asked.emit("won")
+		"menu": menu_wanted.emit()
 		"leave": _ask("leave", "Leave this room?", "Leave", "Stay")
 		"yes":
 			if _question_for == "leave":

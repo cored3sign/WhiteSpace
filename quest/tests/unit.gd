@@ -122,6 +122,7 @@ func check_all() -> void:
 		var place := Scenery.new()
 		place.change("park")
 		place.change("room")
+		place.finish()
 		check(place.current == ("room" if able else "park") and (place.mesh == null) == able, "choosing it %s" % ("clears the scenery" if able else "does nothing"))
 		place.free()
 		menu.free()
@@ -131,9 +132,20 @@ func check_all() -> void:
 	for scene in Scenery.NAMES:
 		if not scene in ["blank", "room"]:
 			var scenery := Scenery.new()
-			var took := Time.get_ticks_usec()
-			scenery.change(scene)
-			check(scenery.mesh != null and scenery.mesh.get_aabb().size.x > 5.0, "%s loads in %d ms" % [scene, (Time.get_ticks_usec() - took) / 1000])
+			var indoors: bool = scene in ["office", "home"]
+			for look in range(1, Scenery.LOOKS + 1):
+				var took := Time.get_ticks_usec()
+				scenery.change(scene, look)
+				scenery.finish()
+				var ok := scenery.mesh != null and scenery.mesh.get_aabb().size.x > 5.0 and (scenery.room() != Vector2.ZERO) == indoors
+				check(ok, "%s %d loads in %d ms" % [scene, look, (Time.get_ticks_usec() - took) / 1000])
+			var previous := scenery.look
+			var varied := true
+			for i in 20:
+				scenery.change(scene)
+				varied = varied and scenery.look != previous and scenery.look in range(1, Scenery.LOOKS + 1)
+				previous = scenery.look
+			check(varied, "choosing the %s again gives another version" % scene)
 			scenery.free()
 
 	# Button names as they appear in the open WebXR models and in Meta's own.
@@ -293,7 +305,55 @@ func check_all() -> void:
 	chimes.people(["Robin", "Bo"])
 	chimes._process(5.1)
 	check(heard == ["join", "leave"], "one of two Bos leaving is heard once")
+	heard.clear()
+	var keys: Array[RayButton] = []
+	for def in [["1", 0, false], ["6", 5, false], ["start", -1, true], ["Del", -1, false], ["scene", -1, false]]:
+		var key := RayButton.new().setup("", def[0], 0.07, def[2])
+		key.note = def[1]
+		keys.append(key)
+	chimes.press(keys[0])
+	var low: float = chimes._players.tap.pitch_scale
+	chimes.press(keys[1])
+	check(is_equal_approx(chimes._players.tap.pitch_scale, low * 2.0), "choices in a row climb a scale")
+	for i in [2, 3, 4]:
+		chimes.press(keys[i])
+	check(heard == ["tap", "tap", "go", "back", "tap"] and chimes._players.tap.pitch_scale == 1.0, "each kind of button has its own sound: %s" % [heard])
+	for key in keys:
+		key.free()
 	chimes.free()
+
+	var ambience := Ambience.new()
+	root.add_child(ambience)
+	for scene in Scenery.NAMES:
+		check(Ambience.LOUD.has(scene) != (scene in ["blank", "room"]), "%s %s" % [scene, "is silent" if scene in ["blank", "room"] else "has a background sound"])
+	ambience.change("park")
+	ambience._process(0.1)
+	ambience.change("city")
+	ambience._process(0.1)
+	check(ambience.is_playing("city") and ambience._players.city.stream.loop, "a scene's sound plays, and loops")
+	ambience._process(2.0)
+	check(ambience.is_playing("city") and not ambience.is_playing("park") and not ambience.is_processing(), "it takes over from the last one, then costs nothing")
+	ambience.change("room")
+	ambience._process(2.0)
+	check(not ambience.is_playing("city"), "the real room is silent")
+	ambience.free()
+
+	SpeakerButton.path = "user://test-sound.cfg"
+	SpeakerButton.restore()
+	var speakers := [SpeakerButton.new().build(), SpeakerButton.new().build()]
+	for s in speakers:
+		root.add_child(s)
+	var shape_on: int = speakers[1]._icon.mesh.surface_get_array_len(0)
+	speakers[0].pressed.emit("sound")
+	check(AudioServer.is_bus_mute(0) and speakers[1]._icon.mesh.surface_get_array_len(0) != shape_on, "the speaker turns all sound off, and every menu shows it")
+	SpeakerButton.on = true
+	SpeakerButton.restore()
+	check(not SpeakerButton.on, "it stays off the next time")
+	speakers[1].pressed.emit("sound")
+	check(SpeakerButton.on and not AudioServer.is_bus_mute(0), "and on again")
+	for s in speakers:
+		s.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SpeakerButton.path))
 
 	# How long the drawing work takes in one frame (on this computer).
 	var t := Time.get_ticks_usec()

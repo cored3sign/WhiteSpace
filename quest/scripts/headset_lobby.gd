@@ -5,6 +5,7 @@ extends Floater
 
 signal join(code: String)
 signal knock(id: String)
+signal doodle  # draw alone, without a room
 signal gave_up  # stopped waiting to be let in
 signal server_typed(address: String)
 signal server_dropped  # back to the usual server
@@ -21,6 +22,7 @@ const SERVER_PAGE := "Server address"
 var typed := ""
 var address := ""
 
+var _speaker := SpeakerButton.new()
 var _pages := {}  # "rooms", "code", "wait", "server" -> Node3D
 var _look := Node3D.new()  # scenes and colors
 var _letters := {}
@@ -49,6 +51,8 @@ func _ready() -> void:
 	logo.pixel_size = 0.3 / logo.texture.get_width()
 	logo.position.y = 0.285
 	add_child(logo)
+	_speaker.build().position = Vector3(0.415, 0.3, 0)
+	add_child(_speaker)
 	add_child(_look)
 	for page in ["rooms", "code", "wait", "server"]:
 		_pages[page] = Node3D.new()
@@ -60,14 +64,16 @@ func _ready() -> void:
 	_heading("Color", Vector2(0.32, 0.19), _look)
 
 	for i in MOST_ROOMS:
-		var b := _button("", str(i), Vector3(0, 0.125 - i * 0.072, 0), 0.38, _on_room, _pages.rooms)
+		var b := _button("", str(i), Vector3(0, 0.13 - i * 0.06, 0), 0.38, _on_room, _pages.rooms, 0.052)
 		b.visible = false
 		_rooms.append(b)
 	_style(_empty, 44, 0.0005)
 	_empty.position.y = 0.06
 	_pages.rooms.add_child(_empty)
-	_links.code = _button("Enter a code instead", "code", Vector3(0, -0.153, 0), 0.36, _on_link, _pages.rooms)
-	_links.server = _button("Use another server", "server", Vector3(0, -0.216, 0), 0.36, _on_link, _pages.rooms)
+	_links.doodle = _button("Just doodle", "doodle", Vector3(0, -0.112, 0), 0.38, _on_link, _pages.rooms, 0.052)
+	_links.doodle.set_strong(true)
+	_links.code = _button("Enter a code instead", "code", Vector3(0, -0.171, 0), 0.38, _on_link, _pages.rooms, 0.052)
+	_links.server = _button("Use another server", "server", Vector3(0, -0.23, 0), 0.38, _on_link, _pages.rooms, 0.052)
 
 	_style(_code, 96, 0.0006)
 	_code.position.y = 0.14
@@ -75,6 +81,8 @@ func _ready() -> void:
 	var keys := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "Join"]
 	for i in keys.size():
 		_keys[keys[i]] = _button(keys[i], keys[i], Vector3((i % 3 - 1) * 0.105, 0.072 - (i / 3) * 0.068, 0), 0.095, _on_key, _pages.code)
+		if keys[i].is_valid_int():
+			_keys[keys[i]].note = 9 if keys[i] == "0" else int(keys[i]) - 1
 	_links.rooms = _button("Rooms near you", "rooms", Vector3(0, -0.21, 0), 0.3, _on_link, _pages.code)
 
 	_style(_waiting_for, 48, 0.0005)
@@ -107,13 +115,19 @@ func _ready() -> void:
 	for i in scenes.size():
 		var scene := scenes[i]
 		_scenes[scene] = _button(Scenery.TITLES[scene], scene, Vector3(0.09, 0.13 - i * 0.068, 0), 0.19, _on_scene, _look)
+		_scenes[scene].note = i
 	var names := Tints.ALL.keys()
 	for i in names.size():
 		var t: Dictionary = Tints.ALL[names[i]]
 		_tints[names[i]] = _button(t.title, names[i], Vector3(0.32, 0.13 - i * 0.0575, 0), 0.19, _on_tint, _look, 0.049)
+		_tints[names[i]].note = i
 		_tints[names[i]].paint(t.space if names[i] != "white" else Color(0.96, 0.96, 0.96), t.ink)
 	_show()
 	mark("blank", "white")
+
+
+func speaker() -> SpeakerButton:
+	return _speaker
 
 
 func key(which: String) -> RayButton:
@@ -148,8 +162,10 @@ func link_button(which: String) -> RayButton:
 	return _links[which]
 
 
-func open() -> void:
+## `doodling` if there's a drawing to go back to.
+func open(doodling := false) -> void:
 	typed = ""
+	_links.doodle.say("Keep doodling" if doodling else "Just doodle")
 	_show()
 	show_rooms([])
 	show_page("rooms")
@@ -178,7 +194,7 @@ func show_rooms(rooms: Array, site := "") -> void:
 		_rooms[i].visible = i < _listed.size()
 		if _rooms[i].visible:
 			var host: String = _listed[i].name
-			_rooms[i].say(host + ("’ room" if host.ends_with("s") else "’s room"))
+			_rooms[i].say(RoomSign.title_of(host))
 
 
 func show_number(number: int) -> void:
@@ -227,6 +243,8 @@ func _on_room(i: String) -> void:
 func _on_link(which: String) -> void:
 	if which == "cancel":
 		gave_up.emit()
+	elif which == "doodle":
+		doodle.emit()
 	else:
 		if _pages.server.visible:
 			server_left.emit()

@@ -1,7 +1,8 @@
 extends Node3D
 ## WhiteSpace for Quest.
 ##
-## Flow: the lobby (room, scene and color) -> take turns drawing.
+## Flow: the lobby (room, scene and color) -> take turns drawing. Without a room, the
+## player can doodle alone, and is told when one opens.
 ## Hold a trigger to draw, and press harder for a thicker line. Hold grip for the pad.
 ## Strokes, the head and the hands go to the server, which passes them to the phones
 ## and runs the game.
@@ -23,6 +24,7 @@ var teleporter := Teleporter.new()
 var shape := ShapeInHand.new()
 var pad := Pad.new()
 var chimes := Chimes.new()
+var ambience := Ambience.new()
 var link := RelayLink.new()
 var finder := RoomFinder.new()
 var history := DrawingHistory.new(canvas, link)
@@ -30,6 +32,7 @@ var grabber := Grabber.new()
 var scenery := Scenery.new()
 var ground := MeshInstance3D.new()
 var lobby := HeadsetLobby.new()
+var room_sign := RoomSign.new()
 var turns := Turns.new()
 var dimmer := Dimmer.new()
 var way_back := Floater.new()  # holds the "Back to drawing" button
@@ -38,6 +41,7 @@ var hands: Array[Hand] = []
 var status := Label3D.new()
 var laser: MeshInstance3D
 
+var alone := false  # there's a doodle that belongs to no room
 var tint := "white"
 var stroke := ""  # the pen's color, or "" for the ink of the space
 
@@ -80,7 +84,7 @@ func _ready() -> void:
 			finder.try_next(link, why, reason))
 	link.lost.connect(_on_lost)
 	add_child(link)
-	finder.rooms.connect(func(list: Array) -> void: lobby.show_rooms(list, finder.address()))
+	finder.rooms.connect(_on_rooms)
 	finder.knocking.connect(lobby.show_number)
 	finder.refused.connect(func(why: String) -> void:
 		lobby.show_page("rooms")
@@ -161,6 +165,8 @@ func _build_world() -> void:
 	add_child(canvas)
 	add_child(shape)
 	add_child(chimes)
+	add_child(ambience)
+	SpeakerButton.restore()
 	grabber.canvas = canvas
 	grabber.link = link
 	grabber.history = history
@@ -177,6 +183,7 @@ func _build_world() -> void:
 		_find_rooms()
 		lobby.show_page("rooms"))
 	lobby.server_left.connect(_checker.cancel_request)
+	lobby.doodle.connect(_doodle)
 	lobby.scene_chosen.connect(_change_scene)
 	lobby.tint_chosen.connect(_change_tint)
 	add_child(lobby)
@@ -186,6 +193,7 @@ func _build_world() -> void:
 	add_child(dimmer)
 	add_child(turns.card)  # not inside the panel, which is closed while drawing
 	add_child(turns.party)
+	add_child(room_sign)
 	pad.asked.connect(_ask_game)
 	pad.scene_chosen.connect(_change_scene)
 	pad.tint_chosen.connect(_change_tint)
@@ -193,6 +201,7 @@ func _build_world() -> void:
 	pad.shape_chosen.connect(_take_shape)
 	pad.leaving.connect(_leave_room)
 	pad.card_wanted.connect(_close_pad)
+	pad.menu_wanted.connect(_pause_doodle)
 	add_child(pad)
 	_change_tint("white")
 	way_back.distance = 1.0
@@ -290,11 +299,52 @@ func _follow(delta: float) -> void:
 
 func _open_lobby(text: String) -> void:
 	state = State.LOBBY
-	lobby.open()
+	lobby.open(alone)
 	lobby.place(camera.global_transform)
 	_set_status(text)
-	_find_rooms()
+	if finder.is_running():
+		_on_rooms(finder.found())
+		_on_trouble(finder.trouble_kind, RoomFinder.reopens())
+	else:
+		_find_rooms()
 	_update_callouts()
+
+
+func _on_rooms(list: Array) -> void:
+	lobby.show_rooms(list, finder.address())
+	if alone and state == State.DRAWING:
+		pad.show_alone(true, list)
+		if room_sign.show_rooms(list):
+			chimes.play("join")
+
+
+## Draws without a room. It goes on looking for one.
+func _doodle() -> void:
+	state = State.DRAWING
+	alone = true
+	lobby.visible = false
+	_set_status("Doodle away! Hold grip for colors and scenes.")
+	_update_callouts()
+	_on_rooms(finder.found())
+
+
+## Back to the menu. The doodle is kept until the player is in a room.
+func _pause_doodle() -> void:
+	_settle()
+	pad.close()
+	shape.drop()
+	way_back.visible = false
+	_open_lobby("")
+
+
+func _end_doodle() -> void:
+	if not alone:
+		return
+	alone = false
+	canvas.clear()
+	history.forget()
+	_drawn_from = Vector3.INF
+	pad.show_alone(false)
 
 
 func _find_rooms() -> void:
@@ -380,12 +430,13 @@ func _on_server_checked(result: int, code: int, _headers: PackedStringArray, bod
 
 func _change_scene(scene: String) -> void:
 	scenery.change(scene)
+	ambience.change(scenery.current)
 	_show_room(scenery.current == "room")
 	dimmer.peek()
 	teleporter.room = scenery.room()
 	_mark_place()
 	if state == State.DRAWING:
-		link.send({"t": "scene", "name": scenery.current})
+		link.send({"t": "scene", "name": scenery.current, "look": scenery.look})
 
 
 ## Shows the real room in place of the white space, or puts the white space back.
@@ -402,7 +453,7 @@ func _change_tint(to: String) -> void:
 	if not Tints.ALL.has(to):
 		return
 	tint = to
-	Tints.apply(tint, _env, _floor_material, scenery.material_override)
+	Tints.apply(tint, _env, _floor_material, scenery.material)
 	_show_room(scenery.current == "room")
 	dimmer.peek()
 	_mark_place()
@@ -445,6 +496,8 @@ func _on_joining_failed(_why: String, reason: String) -> void:
 	if state == State.LOBBY:
 		lobby.show_page("rooms")
 		_set_status(reason)
+	elif alone:
+		_open_lobby(reason)  # with the doodle still there
 	else:
 		_back_to_lobby(reason)
 
@@ -485,6 +538,7 @@ func _on_message(m: Dictionary) -> void:
 		"joined":
 			_drops = 0
 			if state != State.DRAWING:
+				_end_doodle()
 				lobby.visible = false
 				_fresh = true
 			state = State.DRAWING
@@ -510,7 +564,7 @@ func _on_message(m: Dictionary) -> void:
 ## visit the headset takes the server's copy. After a dropped connection its own copy
 ## wins, because the player may have kept drawing.
 func _agree_on_drawing() -> void:
-	link.send({"t": "scene", "name": scenery.current})
+	link.send({"t": "scene", "name": scenery.current, "look": scenery.look})
 	link.send({"t": "tint", "name": tint})
 	if _fresh:
 		_fresh = false
@@ -666,6 +720,7 @@ func _open_pad(hand: Hand) -> void:
 	shape.drop()
 	turns.close_card()
 	pad.open(hand, camera.global_transform)
+	chimes.play("open")
 	hand.pulse(0.3, 0.02)
 
 
@@ -694,6 +749,7 @@ func _place_shape() -> void:
 	history.added(group)
 	_drawn_from = camera.global_position
 	shape.hand.pulse(0.6, 0.04)
+	chimes.play("place")
 	shape.drop()
 	_update_callouts()
 
@@ -775,6 +831,7 @@ func _press(hand: Hand, button: RayButton) -> void:
 	_pressing = hand
 	button.pressed.emit(button.value)
 	_pressing = null
+	chimes.press(button)  # last, so that turning the sound on is heard
 
 
 ## Lets a hand point at buttons, or touch them. Returns true if it's at one.
@@ -802,6 +859,7 @@ func _point(hand: Hand) -> bool:
 		_hovered = best
 		if not best.quiet:
 			hand.pulse(0.15, 0.01)
+			chimes.play("hover")
 	laser.visible = true
 	var start := pose * Hand.TIP
 	var end := pose.origin - pose.basis.z * near
@@ -865,6 +923,7 @@ func _process(delta: float) -> void:
 		var holding := grabber.is_holding(hand)
 		var busy := false
 		if pad.hand == hand and not (hand.tracked and hand.gripped):
+			chimes.play("close")
 			_close_pad()
 		if hand.tracked and _pens[hand].id == -1 and not holding and _point(hand):
 			pointing = true
@@ -898,6 +957,7 @@ func _process(delta: float) -> void:
 		_hovered = null
 	shape.update(camera.global_transform)
 	turns.tick(delta, camera.global_transform)
+	room_sign.update(alone and state == State.DRAWING and not status.visible, camera.global_transform, delta)
 	if turns.playing():
 		pad.show_clock(turns.clock_text())
 	_part_ink()

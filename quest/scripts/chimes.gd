@@ -1,10 +1,13 @@
 class_name Chimes
 extends Node
-## Sounds for people coming and going, and for a right answer. tools/make-sounds.mjs
-## makes the files.
+## Sounds for people coming and going, for a right answer, and for buttons.
+## tools/make-sounds.mjs makes the files.
 
 signal played(which: String)
 
+const BUTTONS := ["hover", "tap", "go", "back", "open", "close", "place"]
+const GOES_BACK := ["back", "no", "cancel", "rooms", "leave", "Del", "Delete"]
+const SCALE := [0, 2, 4, 7, 9]  # five notes that always sound good together
 const LEAVE_WAIT := 5.0  # a phone that drops and comes back makes no sound
 
 var _players := {}
@@ -14,10 +17,11 @@ var _first := true
 
 
 func _init() -> void:
-	for which in ["join", "leave", "correct"]:
+	for which in ["join", "leave", "correct"] + BUTTONS:
 		var p := AudioStreamPlayer.new()
 		p.stream = load("res://sounds/%s.wav" % which)
-		p.volume_db = -6.0
+		p.volume_db = -10.0 if which in BUTTONS else -6.0
+		p.max_polyphony = 4
 		add_child(p)
 		_players[which] = p
 
@@ -25,6 +29,19 @@ func _init() -> void:
 func play(which: String) -> void:
 	_players[which].play()
 	played.emit(which)
+
+
+## The sound of pressing a button. Choices in a row climb a scale, so picking a color or
+## typing a code plays a little tune.
+func press(button: RayButton) -> void:
+	var which := "tap"
+	if button.value.get_slice(":", 0) in GOES_BACK:
+		which = "back"
+	elif button.is_strong() and button.note < 0:
+		which = "go"
+	var steps: int = 0 if button.note < 0 else SCALE[button.note % 5] + 12 * (button.note / 5)
+	_players[which].pitch_scale = pow(2.0, steps / 12.0)
+	play(which)
 
 
 ## Forgets everyone, for a new room. The first list after this makes no sound.

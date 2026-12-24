@@ -44,7 +44,8 @@ test("scenery is painted back to front, without faces that point away", () => {
   r.setSize(1000, 1000);
   const face = (z, s) => [-s, 1.5 - s, z, s, 1.5 - s, z, 0, 1.5 + s, z];
   const away = [-1, 0.5, -3, 0, 2.5, -3, 1, 0.5, -3];
-  r.setFaces(Float32Array.from([...face(-2, 0.5), ...face(-5, 0.5), ...away]));
+  const pos = Float32Array.from([...face(-2, 0.5), ...face(-5, 0.5), ...away]);
+  r.setFaces({ pos, look: new Int8Array(36).fill(127), index: Uint16Array.from({ length: 9 }, (_, i) => i), solid: 9 });
   r.render(null, camera());
   const widths = p.fills.filter((f) => f.length === 3).map((f) => Math.round(Math.max(...f.map(([x]) => x)) - Math.min(...f.map(([x]) => x))));
   assert.ok(widths.length === 2 && Math.abs(widths[0] - 100) < 3 && Math.abs(widths[1] - 250) < 3, String(widths));

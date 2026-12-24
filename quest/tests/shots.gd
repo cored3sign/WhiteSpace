@@ -4,6 +4,7 @@ extends SceneTree
 ## OUT is the folder to write to. ONLY=gif writes numbered frames of the turning drawing,
 ## ONLY=phone the artist's view at a phone's shape (use --resolution 500x1000), and
 ## ONLY=pad, places, game or lobby just that part, so they can be taken side by side.
+## ONLY=scenes every version of every scene, ahead and behind; SCENE=park just the parks.
 
 const DemoArt := preload("res://tests/art.gd")
 
@@ -76,9 +77,9 @@ func shoot() -> void:
 		quit()
 		return
 
-	var parts := {"pad": shoot_pad, "places": shoot_places, "game": shoot_game, "lobby": shoot_lobby}
+	var parts := {"pad": shoot_pad, "places": shoot_places, "game": shoot_game, "lobby": shoot_lobby, "scenes": shoot_scenes}
 	for part: String in parts:
-		if OS.get_environment("ONLY") in ["", part]:
+		if OS.get_environment("ONLY") in ([part] if part == "scenes" else ["", part]):
 			await parts[part].call()
 	quit()
 
@@ -107,7 +108,7 @@ func shoot_pad() -> void:
 
 	# The pad, with someone's drawing behind and in front of it
 	DemoArt.put_on(game.canvas)
-	game._change_scene("park")
+	show_scene("park")
 	game._people = ["Robin", "Maya", "Jo"]
 	game.pad.show_people(game._people)
 	game.pad.show_round(true)
@@ -133,7 +134,7 @@ func shoot_pad() -> void:
 	game.pad.show_round(false)
 	game._close_pad()
 	game.canvas.clear()
-	game._change_scene("blank")
+	show_scene("blank")
 	var x := -0.62
 	for shape in ClueShapes.NAMES:
 		for w in ClueShapes.wire(shape, Transform3D(Basis(), Vector3(x, 1.5, -1.0)), 0.2):
@@ -148,19 +149,44 @@ func shoot_pad() -> void:
 	await snap("shapes.png")
 
 
+## Always the same version, so pictures can be compared.
+func show_scene(scene: String, look := 1) -> void:
+	game._change_scene(scene)
+	game.scenery.change(scene, look)
+	game.scenery.finish()
+
+
+func shoot_scenes() -> void:
+	left.simulated = false
+	right.simulated = false
+	game.canvas.clear()
+	for scene: String in ["park", "city", "office", "home"]:
+		if OS.get_environment("SCENE") in ["", scene]:
+			for look in range(1, Scenery.LOOKS + 1):
+				show_scene(scene, look)
+				look_at_from(Vector3(0, 1.6, 0.6), 0.0)
+				await snap("%s-%d-ahead.png" % [scene, look])
+				look_at_from(Vector3(0, 1.6, -0.6), 150.0)
+				await snap("%s-%d-behind.png" % [scene, look])
+
+
+func look_at_from(eyes: Vector3, turned: float) -> void:
+	look(eyes, eyes + Vector3(0, -0.03, -1).rotated(Vector3.UP, deg_to_rad(turned)), 80.0)
+
+
 func shoot_places() -> void:
 	left.simulated = false
 	right.simulated = false
 	game.canvas.clear()
 	DemoArt.put_on(game.canvas)
 	for scene in Scenery.NAMES:
-		game._change_scene(scene)
+		show_scene(scene)
 		look(Vector3(-0.2, 1.6, 0.9), Vector3(0.05, 1.45, -1.25), 75.0)
 		if scene != "blank":
 			await snap("scene-%s.png" % scene)
 
 	# Colors
-	game._change_scene("park")
+	show_scene("park")
 	for tint in Tints.ALL:
 		game._change_tint(tint)
 		await snap("tint-%s.png" % tint)
@@ -177,7 +203,7 @@ func shoot_places() -> void:
 func shoot_game() -> void:
 	# Picking up a line
 	game._change_tint("mint")
-	game._change_scene("park")
+	show_scene("park")
 	look(Vector3(-0.1, 1.55, 0.15), Vector3(0.02, 1.36, -1.25), 58.0)
 	var lines: Array = game.canvas.finished()
 	var longest: Array = lines[0]
@@ -237,7 +263,7 @@ func shoot_lobby() -> void:
 	game._back_to_lobby("")
 	game.finder.stop()
 	game.status.visible = false
-	game._change_scene("park")
+	show_scene("park")
 	look(Vector3(0, 1.6, 0), Vector3(0, 1.5, -1), 60.0)
 	game.lobby.place(game.camera.global_transform)
 	game.dimmer._peek = 0.0
@@ -246,6 +272,22 @@ func shoot_lobby() -> void:
 	hold(right, Vector3(0.2, 1.25, -0.35), Vector3(42, 12, 0))
 	game.lobby.show_rooms([{"id": "a", "name": "Robin"}, {"id": "b", "name": "The Johnsons"}], "whitespace.example.workers.dev")
 	await snap("lobby.png")
+	game._doodle()
+	game.lobby.visible = false
+	game.dimmer.visible = false
+	game.status.visible = false
+	DemoArt.put_on(game.canvas)
+	game._on_rooms([{"id": "a", "name": "Robin"}])
+	await snap("doodle.png")
+	right.squeeze = 1.0
+	game.pad.open(right, game.camera.global_transform)
+	await snap("doodle-pad.png")
+	right.squeeze = 0.0
+	game._pause_doodle()
+	game.finder.stop()
+	game.dimmer._peek = 0.0
+	for i in 40:
+		await process_frame
 	game.lobby._waiting_for.text = "Asking Robin to let you in"
 	game.lobby.show_number(47)
 	await snap("lobby-wait.png")

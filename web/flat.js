@@ -16,7 +16,7 @@ export class FlatRenderer {
     if (!this.ctx) throw new Error("This browser can't draw.");
     this.ratio = 1;
     this.meshes = new Set();
-    this.faces = null; // scenery: { pos, centre, normal, tone, count }
+    this.faces = null; // scenery: { model, pos, centre, normal, tone, count }
     this.cost = 0;
     this.skipScenery = false;
     this.figure = null; // { head: {p, q}, hands: [{p, q} | null] }
@@ -27,7 +27,7 @@ export class FlatRenderer {
     this.tint = tint;
     this.inks = inksIn(tint).map((i) => i.ink);
     this.colors = Object.fromEntries(["space", "ink", "shade", "lit"].map((k) => [k, rgb(tint[k])]));
-    if (this.faces) this.setFaces(this.faces.pos);
+    if (this.faces) this.setFaces(this.faces.model);
   }
 
   // Everything is painted by the processor, so extra sharpness isn't worth its cost.
@@ -57,12 +57,13 @@ export class FlatRenderer {
   }
   remove(mesh) { this.meshes.delete(mesh); }
 
-  // ---- scenery: a list of corners in metres, three per face, or null
-  setFaces(pos) {
+  // ---- scenery, as unpack() in scenery.js gives it, or null. Without its soft shadows.
+  setFaces(model) {
     this.skipScenery = false;
     this.cost = 0;
-    if (!pos) { this.faces = null; return; }
-    const count = pos.length / 9;
+    if (!model) { this.faces = null; return; }
+    const count = model.solid / 3, pos = new Float32Array(count * 9);
+    model.index.subarray(0, model.solid).forEach((c, i) => { for (let k = 0; k < 3; k++) pos[i * 3 + k] = model.pos[c * 3 + k]; });
     const centre = new Float32Array(count * 3), normal = new Float32Array(count * 3), tone = new Array(count);
     for (let f = 0; f < count; f++) {
       const o = f * 9, p = (i) => pos[o + i];
@@ -70,13 +71,16 @@ export class FlatRenderer {
       const n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
       const l = Math.hypot(...n) || 1;
       for (let k = 0; k < 3; k++) { normal[f * 3 + k] = n[k] / l; centre[f * 3 + k] = (p(k) + p(k + 3) + p(k + 6)) / 3; }
-      // The same shading as stage.js.
+      // The same shading as stage.js, with one tone for the whole face.
+      const own = [0, 1, 2].map((i) => model.index[f * 3 + i] * 4);
+      const dark = own.reduce((s, i) => s + model.look[i + 3] / 381, 0);
+      const mark = own.every((i) => !model.look[i] && !model.look[i + 1] && !model.look[i + 2]);
       const lit = (n.reduce((s, v, k) => s + (v / l) * LIGHT[k], 0)) * 0.5 + 0.5;
       const t = Math.min(1, Math.max(0, (Math.hypot(centre[f * 3], centre[f * 3 + 2]) - 10) / 36));
       const away = t * t * (3 - 2 * t) * 0.85;
-      tone[f] = `rgb(${this.colors.shade.map((v, k) => { const c = v + (this.colors.lit[k] - v) * lit; return Math.round((c + (this.colors.space[k] - c) * away) * 255); }).join(" ")})`;
+      tone[f] = `rgb(${this.colors.shade.map((v, k) => { const c = (mark ? this.colors.space[k] : v + (this.colors.lit[k] - v) * lit) * dark; return Math.round((c + (this.colors.space[k] - c) * away) * 255); }).join(" ")})`;
     }
-    this.faces = { pos, centre, normal, tone, count };
+    this.faces = { model, pos, centre, normal, tone, count };
   }
 
   render(_scene, camera) {

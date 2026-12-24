@@ -30,7 +30,7 @@ export class RoomObject extends DurableObject {
       for (const row of this.sql.exec("SELECT id, g, c, points FROM strokes ORDER BY n")) {
         this.room.restore({ id: row.id, g: row.g, c: row.c, points: JSON.parse(row.points) });
       }
-      Object.assign(this.room, saved.get("place")); // scene and tint
+      Object.assign(this.room, saved.get("place")); // scene, look and tint
       this.room.game = Game.load(saved.get("game"), { seconds: this.seconds });
       this.logged = this.room.game.rounds.length;
       this.room.pose = this.#sockets("quest")[0]?.deserializeAttachment()?.pose ?? null;
@@ -152,8 +152,8 @@ export class RoomObject extends DurableObject {
         if (s) this.sql.exec("UPDATE strokes SET points = ? WHERE id = ?", JSON.stringify(s.points), id);
       }
     } else if (m.t === "scene" || m.t === "tint") {
-      const { scene, tint } = this.room;
-      this.ctx.storage.put("place", { scene, tint });
+      const { scene, look, tint } = this.room;
+      this.ctx.storage.put("place", { scene, look, tint });
     } else if (m.t === "pose") {
       ws.serializeAttachment({ pose: this.room.pose });
     }

@@ -73,6 +73,8 @@ The headset and the phones only need internet, and they don't have to share a ne
 
 The headset lists rooms created on its own network. If the phone uses mobile data, choose **Enter a code instead** and type the room's 6-digit code.
 
+No room yet? Choose **Just doodle** to draw on your own. A sign appears when a room opens.
+
 ## Set up your own server
 
 You need a GitHub account and about 10 minutes. The free plan is enough for a group of friends.
@@ -174,4 +176,4 @@ No accounts, ads or analytics. The server shows the secret word only to the arti
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Libraries keep their own licenses: Godot, three.js, ws, qrcode and Godot OpenXR Vendors are all MIT. Meta Quest is a trademark of Meta Platforms, Inc., which isn't affiliated with this project.
+MIT. See [LICENSE](LICENSE). The background sounds are edited from Pixabay recordings and have [their own license](quest/sounds/CREDITS.md). Libraries keep their own licenses: Godot, three.js, ws, qrcode and Godot OpenXR Vendors are all MIT. Meta Quest is a trademark of Meta Platforms, Inc., which isn't affiliated with this project.

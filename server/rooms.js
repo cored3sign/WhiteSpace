@@ -26,6 +26,7 @@ export const LIMITS = {
 
 export const STRIDE = 4;
 export const SCENES = ["blank", "park", "city", "office", "home", "room"]; // "room" is the artist's own; watchers see a blank one
+export const LOOKS = 5; // versions of each scene, numbered from 1; see tools/make-scenes.mjs
 export const TINTS = ["white", "butter", "blush", "mint", "sky", "lilac", "night"];
 export const STROKES = ["red", "orange", "gold", "green", "blue", "purple", "pink"]; // or none: the ink of the space
 export const PROTOCOL = 5; // for the headset app and the server; see AGENTS.md
@@ -65,6 +66,7 @@ export class Room {
     this.game = new Game({ level, seconds });
     this.news = false; // the game has changed since takeNews()
     this.scene = "blank";
+    this.look = 1;
     this.tint = "white";
     this.touched = now;
   }
@@ -91,7 +93,7 @@ export class Room {
     return parts.map((strokes, part) => {
       const msg = { t: "snapshot", part, of: parts.length, strokes };
       if (part === 0) Object.assign(msg, {
-        pose: this.pose, scene: this.scene, tint: this.tint, round: this.game.view(forArtist, now), log: this.game.log(),
+        pose: this.pose, scene: this.scene, look: this.look, tint: this.tint, round: this.game.view(forArtist, now), log: this.game.log(),
       });
       return msg;
     });
@@ -177,7 +179,8 @@ export class Room {
       case "scene": {
         if (!SCENES.includes(msg.name)) return null;
         this.scene = msg.name;
-        return { t: "scene", name: msg.name };
+        this.look = Number.isInteger(msg.look) && msg.look >= 1 && msg.look <= LOOKS ? msg.look : 1;
+        return { t: "scene", name: this.scene, look: this.look };
       }
       case "tint": {
         if (!TINTS.includes(msg.name)) return null;

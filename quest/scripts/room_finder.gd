@@ -112,6 +112,15 @@ func stop() -> void:
 	trouble_kind = ""
 
 
+func is_running() -> bool:
+	return _running
+
+
+## The rooms found so far, the ones on this Wi-Fi first.
+func found() -> Array:
+	return _home.rooms + _net.rooms
+
+
 ## The address to open on a phone, or "" if no server has answered.
 func address() -> String:
 	return Servers.readable(_net.base if _net.answered else _home.base if _home.answered else "")
@@ -270,7 +279,7 @@ func _gone(place: Place) -> void:
 
 
 func _list() -> void:
-	rooms.emit(_home.rooms + _net.rooms)
+	rooms.emit(found())
 
 
 ## Says what's wrong, but only if it's in the player's way.

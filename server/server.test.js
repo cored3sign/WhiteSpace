@@ -46,7 +46,7 @@ function open(params, options) {
 }
 
 test("pages, room creation and status", async () => {
-  for (const p of ["/", "/privacy", "/static/style.css", "/static/viewer.js", "/static/home.js", "/static/logo.svg", "/static/scenes/park.bin", "/static/fredoka.woff2"]) {
+  for (const p of ["/", "/privacy", "/static/style.css", "/static/viewer.js", "/static/home.js", "/static/logo.svg", "/static/scenes/park-1.bin", "/static/fredoka.woff2"]) {
     assert.equal((await fetch(BASE + p)).status, 200, p);
   }
   assert.equal((await fetch(`${BASE}/static/../server/server.js`)).status, 404);
@@ -85,11 +85,11 @@ test("drawing reaches phones, including ones that join late", async () => {
   await quest.until((m) => m.t === "room" && m.viewers.length === 2);
   const seen = JSON.stringify([early.got, late.got]);
   assert.ok(!seen.includes(code));
-  quest.send([{ t: "scene", name: "park" }, { t: "move", g: 1, p: [1, 0, 0], q: [0, 0, 0, 1] }]);
+  quest.send([{ t: "scene", name: "park", look: 3 }, { t: "move", g: 1, p: [1, 0, 0], q: [0, 0, 0, 1] }]);
   await late.until((m) => m.t === "move");
   const later = open({ role: "viewer", room, name: "Cy" });
   const moved = await later.until((m) => m.t === "snapshot");
-  assert.deepEqual([moved.scene, moved.strokes[0].p], ["park", [10000, 15000, -5000, 80]]);
+  assert.deepEqual([moved.scene, moved.look, moved.strokes[0].p], ["park", 3, [10000, 15000, -5000, 80]]);
   later.ws.close();
   quest.send([{ t: "remove", g: 1 }]);
   assert.deepEqual((await late.until((m) => m.t === "remove")).ids, [1]);

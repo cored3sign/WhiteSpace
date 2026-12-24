@@ -20,7 +20,7 @@ function createFlatStage(canvas) {
   const renderer = new FlatRenderer(canvas);
   return {
     renderer, scene: null, camera: new THREE.PerspectiveCamera(75, 1, 0.05, 90), ink: new InkBatches(renderer),
-    setScenery: sceneryLoader((pos) => renderer.setFaces(pos)),
+    setScenery: sceneryLoader((model) => renderer.setFaces(model)),
     setTint: (name) => renderer.setTint(TINTS[name] ?? TINTS.white),
     figure: { show(on, head, hands) { renderer.figure = on ? { head, hands } : null; } },
   };
@@ -112,26 +112,45 @@ function createSolidStage(canvas) {
     uniforms: tint,
     vertexShader: `
       uniform vec3 space, shade, lit;
+      attribute vec4 look; // direction and tone; marks on the floor have no direction
       varying vec3 tone;
       void main() {
-        float k = dot(normal, normalize(vec3(0.45, 0.8, 0.4))) * 0.5 + 0.5;
+        bool mark = dot(look.xyz, look.xyz) < 0.01;
+        float k = mark ? 0.0 : dot(normalize(look.xyz), normalize(vec3(0.45, 0.8, 0.4))) * 0.5 + 0.5;
         float away = smoothstep(10.0, 46.0, length(position.xz));
-        tone = mix(mix(shade, lit, k), space, away * 0.85);
+        tone = mix((mark ? space : mix(shade, lit, k)) * look.w, space, away * 0.85);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: `
       varying vec3 tone;
       void main() { gl_FragColor = vec4(tone, 1.0); }`,
   });
+  // Its shadows darken whatever is under them. See shaders/scenery_shadow.gdshader.
+  const shadowMaterial = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.MultiplyBlending, premultipliedAlpha: true,
+    vertexShader: `
+      attribute vec4 look;
+      varying float tone;
+      void main() {
+        tone = mix(look.w, 1.0, smoothstep(10.0, 46.0, length(position.xz)) * 0.85);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying float tone;
+      void main() { gl_FragColor = vec4(vec3(tone), 1.0); }`,
+  });
   let scenery = null;
-  const setScenery = sceneryLoader((pos) => {
+  const setScenery = sceneryLoader((model) => {
     if (scenery) { scene.remove(scenery); scenery.geometry.dispose(); }
     scenery = null;
-    if (!pos) return;
+    if (!model) return;
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geometry.computeVertexNormals(); // no shared corners, so every face stays flat
-    scene.add(scenery = new THREE.Mesh(geometry, sceneryMaterial));
+    geometry.setAttribute("position", new THREE.BufferAttribute(model.pos, 3));
+    geometry.setAttribute("look", new THREE.BufferAttribute(model.look, 4, true));
+    geometry.setIndex(new THREE.BufferAttribute(model.index, 1));
+    geometry.addGroup(0, model.solid, 0);
+    geometry.addGroup(model.solid, model.index.length - model.solid, 1);
+    scene.add(scenery = new THREE.Mesh(geometry, [sceneryMaterial, shadowMaterial]));
   });
 
   const figure = createFigure(scene, tint);

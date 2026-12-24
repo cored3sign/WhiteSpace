@@ -69,7 +69,7 @@ function handle(m) {
       if (m.part === 0) {
         ink.clear();
         views.setPose(m.pose);
-        changeScenery(m.scene);
+        changeScenery(m.scene, m.look);
         changeTint(m.tint);
         log = m.log;
         fresh = true;
@@ -87,7 +87,7 @@ function handle(m) {
     case "remove": for (const id of m.ids) ink.remove(id); touched(); break;
     case "clear": ink.clear(); views.forget(); touched(); break;
     case "pose": views.setPose(m); break;
-    case "scene": changeScenery(m.name); break;
+    case "scene": changeScenery(m.name, m.look); break;
     case "tint": changeTint(m.name); break;
     case "round": setRound(m.round); break;
     case "log": log = m.log; keepGame(); break;
@@ -99,8 +99,8 @@ function handle(m) {
   }
 }
 
-function changeScenery(name) {
-  setScenery(name || "blank").then(touched);
+function changeScenery(name, look) {
+  setScenery(name || "blank", look).then(touched);
 }
 
 function end(text) {

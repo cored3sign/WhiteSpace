@@ -86,7 +86,7 @@ test("big snapshots are split, and restore brings strokes back", () => {
 
 test("an empty room still sends one snapshot", () => {
   assert.deepEqual(new Room().snapshot(), [{
-    t: "snapshot", part: 0, of: 1, strokes: [], pose: null, scene: "blank", tint: "white",
+    t: "snapshot", part: 0, of: 1, strokes: [], pose: null, scene: "blank", look: 1, tint: "white",
     round: { state: "idle", turn: 0, level: "medium" }, log: { level: "medium", startedAt: null, rounds: [] },
   }]);
 });
@@ -136,10 +136,12 @@ test("strokes move as a group, and dragging alone changes nothing", () => {
 
 test("a scene and a color are one of the known names", () => {
   const r = new Room();
-  assert.deepEqual(r.apply({ t: "scene", name: "park" }), { t: "scene", name: "park" });
+  assert.deepEqual(r.apply({ t: "scene", name: "park", look: 4 }), { t: "scene", name: "park", look: 4 });
+  assert.equal(r.snapshot()[0].look, 4);
+  for (const look of [undefined, 0, 6, 1.5, "2"]) assert.equal(r.apply({ t: "scene", name: "park", look }).look, 1);
   assert.equal(r.apply({ t: "scene", name: "../x" }), null);
   assert.equal(r.snapshot()[0].scene, "park");
-  assert.deepEqual(r.apply({ t: "scene", name: "room" }), { t: "scene", name: "room" });
+  assert.deepEqual(r.apply({ t: "scene", name: "room" }), { t: "scene", name: "room", look: 1 });
   assert.deepEqual(r.apply({ t: "tint", name: "butter" }), { t: "tint", name: "butter" });
   assert.equal(r.apply({ t: "tint", name: "constructor" }), null);
   assert.equal(r.snapshot()[0].tint, "butter");
