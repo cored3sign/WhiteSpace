@@ -27,8 +27,8 @@ anti_aliasing/quality/msaa_3d=2
 
 [whitespace]
 
-; The public relay, such as "https://whitespace.example.workers.dev". Leave it empty
-; to look for a local server on the same Wi-Fi.
+; The server on the internet, such as "https://whitespace.example.workers.dev". A server
+; on the same Wi-Fi is always looked for too. Players can type in another address.
 relay_url=""
 
 [xr]

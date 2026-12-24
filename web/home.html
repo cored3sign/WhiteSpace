@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="A party game for one Meta Quest and everyone's phones. One person draws in 3D, and everyone else guesses out loud.">
+  <title>WhiteSpace: draw in the air, guess out loud</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="home">
+  <section class="hero">
+    <canvas id="page" aria-label="A sailboat drawn in 3D in a white park. Draw on it with your mouse or finger."></canvas>
+    <img class="logo" src="/static/logo.svg" alt="WhiteSpace" width="1188" height="262">
+    <div class="intro">
+      <h1>Draw in the air. Guess out loud.</h1>
+      <p>One person puts on the headset and draws. Everyone else watches here, and guesses.</p>
+      <form id="create">
+        <fieldset class="levels">
+          <legend>How hard should the words be?</legend>
+          <label><input type="radio" name="level" value="easy"><span>Easy</span></label>
+          <label><input type="radio" name="level" value="medium" checked><span>Medium</span></label>
+          <label><input type="radio" name="level" value="hard"><span>Hard</span></label>
+        </fieldset>
+        <label for="name">Your name</label>
+        <div class="row">
+          <input id="name" maxlength="20" autocomplete="nickname" required>
+          <button class="primary">Create a room</button>
+        </div>
+      </form>
+      <p id="error" class="error" role="alert" hidden></p>
+      <p id="back" hidden><a href="#">Go back to your room</a></p>
+      <p class="soft">Joining a friend? Scan the QR code on their screen.</p>
+    </div>
+    <div class="tools">
+      <span id="hint">This page is a white space too. Draw on it.</span>
+      <button id="undo" type="button" hidden>Undo</button>
+      <button id="clear" type="button" hidden>Clear</button>
+    </div>
+  </section>
+
+  <main>
+    <section id="past" hidden>
+      <h2>Past games</h2>
+      <div id="games"></div>
+      <button id="forget" type="button">Delete past games</button>
+    </section>
+    <h2>How a game goes</h2>
+    <ol class="steps">
+      <li><h3>Open a room</h3><p>Create it here and pick how hard the words are. Everyone else scans your QR code.</p></li>
+      <li><h3>Put on the headset</h3><p>Choose your room, then tap “Let them in” here. Only the artist sees the secret word.</p></li>
+      <li><h3>Draw against the clock</h3><p>You have 90 seconds, and no letters or numbers. Everyone else shouts out guesses, or types them.</p></li>
+      <li><h3>Pass it on</h3><p>The answer appears on every screen, and the next artist takes the headset. Keep score however you like.</p></li>
+    </ol>
+    <h2>What you need</h2>
+    <p>One Meta Quest 2 or 3 with the WhiteSpace app. Everyone else needs only a browser on a phone, tablet or computer. There’s no account to make.</p>
+    <footer><a href="/privacy">Privacy</a> <a href="https://github.com/cored3sign/WhiteSpace">Source code</a></footer>
+  </main>
+  <script type="module" src="/static/home.js"></script>
+</body>
+</html>

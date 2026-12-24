@@ -174,5 +174,19 @@ function taper(distance) {
   return TAPER_MIN + (1 - TAPER_MIN) * Math.sin((t * Math.PI) / 2);
 }
 
+// Moves points in the network format: turns them by the quaternion q, then shifts by p (metres).
+export function moveWire(wire, [px, py, pz], [qx, qy, qz, qw]) {
+  const out = new Array(wire.length);
+  for (let i = 0; i < wire.length; i += 4) {
+    const x = wire[i], y = wire[i + 1], z = wire[i + 2];
+    const tx = 2 * (qy * z - qz * y), ty = 2 * (qz * x - qx * z), tz = 2 * (qx * y - qy * x);
+    out[i] = Math.round(x + qw * tx + qy * tz - qz * ty + px * 10000);
+    out[i + 1] = Math.round(y + qw * ty + qz * tx - qx * tz + py * 10000);
+    out[i + 2] = Math.round(z + qw * tz + qx * ty - qy * tx + pz * 10000);
+    out[i + 3] = wire[i + 3];
+  }
+  return out;
+}
+
 // Converts a point from the network format: tenths of a millimetre, and width in percent.
 export const fromWire = (p, i) => [p[i] / 10000, p[i + 1] / 10000, p[i + 2] / 10000, (p[i + 3] / 100) * MAX_RADIUS];

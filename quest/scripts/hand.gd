@@ -1,12 +1,11 @@
 class_name Hand
 extends Node3D
 ## One Touch controller: its input, its model, the pen tip and the callouts that
-## name the buttons when the player looks down at it.
+## name the buttons. Both controllers do the same things.
 
-signal shapes_pressed
-signal undo_pressed
+signal redo_pressed  # A or X
+signal undo_pressed  # B or Y
 signal undo_held
-signal menu_pressed
 
 const TIP := Vector3(0, 0, -0.035)  # the pen tip, just ahead of the controller
 const PULL_ON := 0.12
@@ -18,18 +17,18 @@ const HOLD_SECONDS := 0.8
 const BUTTONS_TOUCH := {  # Quest 2, with the ring
 	"stick": Vector3(0.0094, 0.002, -0.0285), "ax": Vector3(-0.0042, 0.0075, -0.0148),
 	"by": Vector3(-0.0118, -0.002, -0.0245), "trigger": Vector3(-0.0033, -0.0301, -0.0337),
-	"menu": Vector3(0.010, 0.0085, -0.0095),
+	"menu": Vector3(0.010, 0.0085, -0.0095), "grip": Vector3(-0.011, -0.012, 0.008),
 }
 const BUTTONS_TOUCH_PLUS := {  # Quest 3 and 3S, without the ring
 	"stick": Vector3(0.0092, 0.002, -0.0332), "ax": Vector3(-0.0021, 0.0095, -0.0184),
 	"by": Vector3(-0.0127, 0.0015, -0.0285), "trigger": Vector3(-0.0096, -0.0245, -0.0352),
-	"menu": Vector3(0.010, 0.0105, -0.013),
+	"menu": Vector3(0.010, 0.0105, -0.013), "grip": Vector3(-0.011, -0.012, 0.008),
 }
-# Labels stand in a column on the outer side of each hand, so the two hands' labels
-# never cross.
+# Where the labels stand, from the middle of the button group: a column on the outer
+# side of each hand, so the two hands' labels never cross.
 const LABEL_AT := {
-	"trigger": Vector3(-0.004, -0.012, -0.112), "by": Vector3(0.055, 0.014, -0.078), "stick": Vector3(0.062, 0.016, -0.046),
-	"ax": Vector3(0.062, 0.026, -0.014), "menu": Vector3(0.058, 0.036, 0.018),
+	"trigger": Vector3(-0.002, -0.012, -0.090), "by": Vector3(0.057, 0.012, -0.055), "stick": Vector3(0.064, 0.014, -0.025),
+	"ax": Vector3(0.064, 0.024, 0.006), "grip": Vector3(0.058, 0.006, 0.058), "menu": Vector3(0.060, 0.034, 0.034),
 }
 
 var side := "right"
@@ -38,8 +37,13 @@ var grip := XRController3D.new()
 var pull := 0.0  # trigger, 0 to 1
 var pulled := false
 var just_pulled := false
+var gripped := false
+var just_gripped := false
+var squeeze := 0.0  # grip button, 0 to 1
 var stick := Vector2.ZERO
+var last_aim := Transform3D()  # where the hand was last seen
 var tip := Vector3.ZERO  # smoothed, global
+var last_tip := Vector3.ZERO  # a frame ago
 var tracked := false
 var simulated := false  # set by tools that run without a headset
 
@@ -48,11 +52,16 @@ var _raw := Vector3.ZERO
 var _velocity := Vector3.ZERO
 var _undo_t := -1.0
 var _labels := {}
+var _spots := {}  # button -> position from the grip
 var _lines: Node3D
 var _line_material: StandardMaterial3D
 var _shown := 0.0
 var _fallback: Node3D
-var _nib: MeshInstance3D
+var _nib: MeshInstance3D  # the round end of a line being drawn
+var _arrow := Node3D.new()  # what the hand points and touches with, the rest of the time
+var _nib_ink := ShaderMaterial.new()
+var _arrow_ink := StandardMaterial3D.new()
+var _arrow_rim := StandardMaterial3D.new()
 
 
 func setup(which: String) -> Hand:
@@ -81,10 +90,16 @@ func update(delta: float) -> void:
 	if not simulated:
 		pull = aim.get_float("trigger") if tracked else 0.0
 		stick = aim.get_vector2("primary") if tracked else Vector2.ZERO
+		squeeze = aim.get_float("grip") if tracked else 0.0
 	var was := pulled
 	pulled = tracked and pull > (PULL_OFF if pulled else PULL_ON)
 	just_pulled = pulled and not was
+	was = gripped
+	gripped = tracked and squeeze > (0.35 if gripped else 0.6)
+	just_gripped = gripped and not was
+	last_tip = tip
 	if tracked:
+		last_aim = aim.global_transform
 		_smooth_tip(aim.global_transform * TIP, delta)
 	_was_tracked = tracked
 	if _undo_t >= 0.0:
@@ -113,24 +128,36 @@ static func _alpha(cutoff: float, delta: float) -> float:
 
 func jump(by: Transform3D) -> void:
 	tip = by * tip
+	last_tip = tip
 	_raw = by * _raw
 
 
-func show_nib(on: bool, width: float) -> void:
-	_nib.visible = on
-	_nib.global_position = tip
-	_nib.scale = Vector3.ONE * lerpf(0.45, 1.0, width)
+## Shows an "arrow", a "ball" as wide as the line being drawn, or nothing.
+func show_tip(kind: String, width := 1.0) -> void:
+	_arrow.visible = tracked and kind == "arrow"
+	_nib.visible = tracked and kind == "ball"
+	if _arrow.visible:
+		_arrow.global_transform = Transform3D(aim.global_basis, tip)
+	elif _nib.visible:
+		_nib.global_position = tip
+		_nib.scale = Vector3.ONE * maxf(width, 0.01)
+
+
+## The arrow and the ball have the color of the next line. The rim keeps the arrow
+## visible on any panel.
+func paint_tip(ink: Color, space: Color) -> void:
+	_nib_ink.set_shader_parameter("dark", ink)
+	_nib_ink.set_shader_parameter("light", ink.lerp(Color.WHITE, 0.25))
+	_arrow_ink.albedo_color = ink
+	_arrow_rim.albedo_color = space
 
 
 # ------------------------------------------------------------------ buttons
 
 func _on_button(button: String) -> void:
 	match button:
-		"ax_button": shapes_pressed.emit()
+		"ax_button": redo_pressed.emit()
 		"by_button": _undo_t = 0.0
-		"menu_button":
-			if side == "left":
-				menu_pressed.emit()
 
 
 func _on_release(button: String) -> void:
@@ -149,14 +176,13 @@ func set_callouts(texts: Dictionary) -> void:
 		_lines.get_node(NodePath(key)).visible = text != ""
 
 
-## Shows the callouts while the player looks down at this controller.
-func update_callouts(camera: Transform3D, busy: bool, delta: float) -> void:
-	var to := grip.global_position - camera.origin
-	var looking := to.length() < 0.9 and to.y < -0.12 and to.normalized().dot(-camera.basis.z) > (0.91 if _shown > 0.5 else 0.94)
-	_shown = move_toward(_shown, 1.0 if looking and not busy else 0.0, delta * 6.0)
-	_lines.visible = _shown > 0.01
-	if not _lines.visible:
+## Callouts are always there, except while the controller is busy.
+func update_callouts(on: bool, delta: float) -> void:
+	var before := _shown
+	_shown = move_toward(_shown, 1.0 if on and tracked else 0.0, delta * 6.0)
+	if _shown == before:
 		return
+	_lines.visible = _shown > 0.01
 	_line_material.albedo_color.a = _shown * 0.7
 	for key in _labels:
 		_labels[key].modulate.a = _shown
@@ -171,21 +197,20 @@ func _add_callouts() -> void:
 	_line_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_line_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_line_material.albedo_color = Color(0.1, 0.1, 0.1, 0.0)
+	_line_material.no_depth_test = true  # the line's end sits inside the button
 	_lines = Node3D.new()
 	_lines.visible = false
 	grip.add_child(_lines)
 	for key in LABEL_AT:
 		if key == "menu" and side == "right":
 			continue  # that button belongs to the system
-		var from: Vector3 = places[key] * flip
-		var to: Vector3 = LABEL_AT[key] * flip
+		_spots[key] = places[key] * flip
 		var line := MeshInstance3D.new()
 		var box := BoxMesh.new()
-		box.size = Vector3(0.0008, 0.0008, from.distance_to(to))
+		box.size = Vector3(0.0009, 0.0009, 1.0)
 		box.material = _line_material
 		line.mesh = box
 		line.name = key
-		line.transform = Transform3D(Basis.looking_at(to - from), (from + to) / 2.0)
 		_lines.add_child(line)
 		var label := Label3D.new()
 		label.font_size = 40
@@ -194,11 +219,34 @@ func _add_callouts() -> void:
 		label.outline_modulate = Color.WHITE
 		label.modulate = Color(0.05, 0.05, 0.05)
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.position = to + Vector3(signf(to.x) * 0.003, 0, 0)
-		if key != "trigger":
-			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if to.x > 0.0 else HORIZONTAL_ALIGNMENT_RIGHT
+		if key == "trigger":
+			label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM  # its line comes from below
+		else:
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if side == "right" else HORIZONTAL_ALIGNMENT_RIGHT
 		_lines.add_child(label)
 		_labels[key] = label
+	_lay_out()
+
+
+## Draws each line from its button to its label.
+func _lay_out() -> void:
+	var flip := Vector3(1 if side == "right" else -1, 1, 1)
+	var middle: Vector3 = (_spots.stick + _spots.ax + _spots.by) / 3.0
+	for key in _labels:
+		var from: Vector3 = _spots[key]
+		var to: Vector3 = middle + LABEL_AT[key] * flip
+		_lines.get_node(NodePath(key)).transform = Transform3D(Basis.looking_at(to - from) * Basis.from_scale(Vector3(1, 1, from.distance_to(to))), (from + to) / 2.0)
+		_labels[key].position = to + Vector3(flip.x * 0.003, 0, 0)
+
+
+## Points the callouts at the buttons of the model that's really on screen.
+func use_model(model: Node3D) -> void:
+	var found := ButtonFinder.find(model, grip)
+	print("WhiteSpace %s controller: buttons %s, parts %s" % [side, found, ButtonFinder.names(model)])
+	for key in found:
+		if _spots.has(key) and found[key].length() < 0.15:
+			_spots[key] = found[key]
+	_lay_out()
 
 
 # ------------------------------------------------------------------ looks
@@ -213,7 +261,10 @@ func _add_model() -> void:
 	if xr and xr.is_initialized() and ClassDB.class_exists(&"OpenXRFbRenderModel"):
 		var model: Node3D = ClassDB.instantiate(&"OpenXRFbRenderModel")
 		model.set("render_model_type", 0 if side == "left" else 1)
-		model.connect("openxr_fb_render_model_loaded", func() -> void: _fallback.visible = false)
+		model.connect("openxr_fb_render_model_loaded", func() -> void:
+			_fallback.visible = false
+			# Its parts are in place one frame later.
+			use_model.call_deferred(model))
 		grip.add_child(model)
 
 
@@ -271,8 +322,33 @@ func _add_nib() -> void:
 	ball.height = InkTube.MAX_RADIUS * 2.0
 	ball.radial_segments = 12
 	ball.rings = 6
-	ball.material = preload("res://shaders/ink.tres")
+	_nib_ink.shader = preload("res://shaders/ink.gdshader")
+	ball.material = _nib_ink
 	_nib = MeshInstance3D.new()
 	_nib.mesh = ball
 	_nib.top_level = true
+	_nib.visible = false
 	add_child(_nib)
+	# Its point is at the middle of the node, and it's always drawn on top, so a line or
+	# a button never hides where the hand is aiming.
+	for part in [[_arrow_rim, 0.0068, 0.027, 0.0105, 20], [_arrow_ink, 0.005, 0.022, 0.011, 21]]:
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0
+		cone.bottom_radius = part[1]
+		cone.height = part[2]
+		cone.radial_segments = 16
+		cone.rings = 1
+		var material: StandardMaterial3D = part[0]
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.no_depth_test = true
+		material.render_priority = part[4]
+		cone.material = material
+		var node := MeshInstance3D.new()
+		node.mesh = cone
+		node.rotation.x = -PI / 2.0
+		node.position.z = part[3]
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_arrow.add_child(node)
+	_arrow.top_level = true
+	_arrow.visible = false
+	add_child(_arrow)

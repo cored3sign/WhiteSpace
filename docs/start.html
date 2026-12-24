@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get started with WhiteSpace</title>
+<meta name="description" content="How to play WhiteSpace on home Wi-Fi, or anywhere with your own free server.">
+<link rel="icon" href="img/icon-square.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap">
+  <a href="./"><img class="logo" src="img/logo.svg" alt="WhiteSpace home page" width="1098" height="262"></a>
+</header>
+
+<main class="wrap">
+  <section style="border: 0">
+    <h1>Get started</h1>
+    <p style="margin-top: 1.2rem">WhiteSpace is in development, so there’s no ready-made headset app yet. First <a href="https://github.com/cored3sign/WhiteSpace#build-and-install-the-headset-app">build and install it</a>. Then choose how to play. The headset looks on your Wi-Fi and on the internet by itself, so there’s nothing to switch.</p>
+    <div class="choices">
+      <div><h3><a href="#home">On home Wi-Fi</a></h3><p class="soft">For playing at home, also without internet. You need a computer that stays on while you play.</p></div>
+      <div><h3><a href="#anywhere">Anywhere</a></h3><p class="soft">For a friend’s house, or a phone’s hotspot. You need a server on the internet.</p></div>
+      <div><h3><a href="#server">Your own server</a></h3><p class="soft">The way to play anywhere today. You need a free Cloudflare account and about 10 minutes.</p></div>
+    </div>
+  </section>
+
+  <section id="home">
+    <h2>Play on home Wi-Fi</h2>
+    <p>Install <a href="https://nodejs.org">Node</a> 22.19 or later on the computer, and <a href="https://github.com/cored3sign/WhiteSpace">get the code</a>. In its folder, run:</p>
+    <pre><code>npm install --omit=dev
+npm start</code></pre>
+    <p>It prints an address, such as <code>http://192.168.1.20:8787/</code>. Open it on a phone and <a href="#play">start a game</a>.</p>
+  </section>
+
+  <section id="anywhere">
+    <h2>Play anywhere</h2>
+    <p>The headset and the phones only need internet, and they don’t have to share a network. A phone’s hotspot is enough. On an iPhone, leave Wi-Fi on while you share the hotspot, because the headset connects over it. A public server is planned for the beta. Until it opens, set up your own.</p>
+  </section>
+
+  <section id="server">
+    <h2>Set up your own server</h2>
+    <p>You need a GitHub account and about 10 minutes. The free plan is enough for a group of friends.</p>
+    <ol class="guide">
+      <li>
+        <h3>Get a Cloudflare account</h3>
+        <ul>
+          <li><strong>New to Cloudflare:</strong> <a href="https://dash.cloudflare.com/sign-up">sign up</a> with an email and password, and confirm the email Cloudflare sends you.</li>
+          <li><strong>Already use it for something else:</strong> add a separate free account, so a busy game night can’t use up your other projects’ daily allowance. In the dashboard, open <strong>Accounts</strong>, then <strong>Create Account</strong>. Your login must be at least 7 days old, and you can add up to five.</li>
+        </ul>
+      </li>
+      <li>
+        <h3>Put the server online</h3>
+        <p><a class="button" href="https://deploy.workers.cloudflare.com/?url=https://github.com/cored3sign/WhiteSpace">Deploy to Cloudflare</a></p>
+        <ul>
+          <li>Press the button, sign in, choose your new account, and connect GitHub. Cloudflare puts a copy of the project in your GitHub account.</li>
+          <li>Keep the name <code>whitespace</code>, or pick your own. If asked, choose a workers.dev name. It becomes part of your address, so don’t use anything private. To change it, open <strong>Compute</strong>, then <strong>Workers &amp; Pages</strong> in the dashboard, and press the pencil next to <strong>Subdomain</strong>. Do it before you share the address.</li>
+          <li>When it finishes, open the address it shows, such as <code>whitespace.example.workers.dev</code>. You should see the WhiteSpace page.</li>
+        </ul>
+        <p>Prefer the command line? <a href="https://github.com/cored3sign/WhiteSpace#with-the-command-line-instead">Follow these steps</a>.</p>
+      </li>
+      <li>
+        <h3>Tell the headset</h3>
+        <p>In WhiteSpace, choose <strong>Use another server</strong>, type the address and press <strong>Check</strong>. The headset remembers it. To go back, open the same page and choose <strong>Use the usual server</strong>.</p>
+        <img src="img/server.png" alt="The headset’s server page: an address, a small keyboard and a Check button" width="1600" height="1000" loading="lazy">
+      </li>
+      <li>
+        <h3>Play</h3>
+        <p>Open the address on a phone and start a game.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section id="play">
+    <h2>Start a game</h2>
+    <ol class="guide">
+      <li><h3>Create a room</h3><p>On a phone or computer, open the server’s address and choose <strong>Create a room</strong>. Friends scan the QR code.</p></li>
+      <li>
+        <h3>Join from the headset</h3>
+        <p>Open WhiteSpace from <strong>Library</strong>, then <strong>Unknown Sources</strong>, and choose your room.</p>
+        <img src="img/lobby.png" alt="The headset’s first menu: rooms near you, scenes and colors" width="1600" height="1000" loading="lazy">
+        <p>The list shows rooms created on the headset’s own network. If the phone uses mobile data, choose <strong>Enter a code instead</strong> and type the room’s 6-digit code.</p>
+      </li>
+      <li><h3>Let the headset in</h3><p>The headset shows a number. If the phone that created the room shows the same one, tap <strong>Let them in</strong>.</p></li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Looking after your server</h2>
+    <h3>The daily limit</h3>
+    <p>Cloudflare’s free plan has a daily allowance. If it runs out, rooms stop until midnight UTC, and the headset and phones say when that is. Without a payment method on the account, there’s nothing to charge. Home Wi-Fi keeps working.</p>
+    <h3>Updating</h3>
+    <p>Remove the server as below, delete the copy in your GitHub account, and press the button again with the same name. The address stays the same, and only open rooms are lost.</p>
+    <h3>Removing it</h3>
+    <p>In the Cloudflare dashboard, open <strong>Compute</strong>, then <strong>Workers &amp; Pages</strong>, choose the server, then <strong>Settings</strong> and <strong>Delete</strong>.</p>
+  </section>
+
+  <section>
+    <h2>If something goes wrong</h2>
+    <h3>The new address doesn’t open</h3>
+    <p>Give it a few minutes. A new workers.dev name takes a while to work everywhere.</p>
+    <h3>“Couldn’t reach that server”</h3>
+    <p>Check the spelling, and that the headset is online. Only the name is needed, without <code>https://</code>.</p>
+    <h3>“This server needs updating”</h3>
+    <p>Update the server, as above.</p>
+    <h3>“Update WhiteSpace on the headset”</h3>
+    <p>Install the newest headset app.</p>
+    <h3>Your room isn’t in the headset’s list</h3>
+    <p>Choose <strong>Enter a code instead</strong>.</p>
+    <p>Still stuck? <a href="https://github.com/cored3sign/WhiteSpace/issues">Ask on GitHub</a>.</p>
+  </section>
+</main>
+
+<footer class="wrap">Made by Cored3sign. Pictures were taken from the app running on a computer, with stand-in controllers. Cloudflare is a trademark of Cloudflare, Inc., and Meta Quest of Meta Platforms, Inc. Neither is affiliated with this project.</footer>
+</body>
+</html>

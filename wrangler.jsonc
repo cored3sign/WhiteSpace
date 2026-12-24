@@ -1,0 +1,24 @@
+{
+  // The public server, for Cloudflare. It sits here, not in relay/, because it uses files
+  // from server/ and web/ too, and Cloudflare's deploy button needs them all in one place.
+  "name": "whitespace",
+  "main": "relay/src/index.js",
+  "compatibility_date": "2026-02-24",
+  "build": { "command": "npm run build" },
+  "assets": {
+    "directory": "./relay/public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/ws", "/r/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "RoomObject" },
+      { "name": "PORCHES", "class_name": "Porch" },
+      { "name": "DIRECTORY", "class_name": "Directory" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomObject", "Porch", "Directory"] }],
+  // Off, because Cloudflare's logs could include the room codes in the headset's address.
+  // To look into a problem, watch live with `npx wrangler tail`.
+  "observability": { "enabled": false }
+}

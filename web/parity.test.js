@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { InkTube, SIDES, fromWire } from "./ink.js";
+import { InkTube, SIDES, fromWire, moveWire } from "./ink.js";
 
 const file = process.env.PARITY_FILE;
 
@@ -17,4 +17,9 @@ test("the headset and phones build the same tube", { skip: !file && "run tools/t
   let worst = 0;
   quest.pos.forEach((v, i) => { worst = Math.max(worst, Math.abs(v - tube.pos[i])); });
   assert.ok(worst < 1e-4, `off by ${worst} m`);
+});
+
+test("the headset and phones move a line to the same place", { skip: !file && "run tools/test-quest.sh" }, () => {
+  const { from, p, q, to } = JSON.parse(fs.readFileSync(`${file}.move`, "utf8"));
+  moveWire(from, p, q).forEach((v, i) => assert.ok(Math.abs(v - to[i]) <= 1, `point ${i}: ${v} and ${to[i]}`));
 });

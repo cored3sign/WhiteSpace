@@ -4,47 +4,99 @@ extends Node
 ## which keeps traffic and battery use low. After a drop it reconnects by itself.
 
 signal received(message: Dictionary)
-signal refused(reason: String)
-signal lost
+signal admitted(room: String, resume: String)  # let in to a nearby room: connect again with rejoin()
+signal refused(why: String, reason: String)  # why: see "error" in AGENTS.md, or "unreachable", "update-server"
+signal lost  # dropped, or couldn’t connect; it tries again by itself
 
 const RATE := 15.0
-const RETRY_SECONDS := 2.0
+const RETRY_SECONDS := 2.0  # then longer each time, up to
+const RETRY_MOST := 15.0
 const MAX_BUNDLE := 60
 const MAX_BYTES := 100000
+const PROTOCOL := 5  # see server/rooms.js
+const PING := "{\"t\":\"ping\"}"  # see server/rooms.js
+const REPLACED := 4001
 const REFUSED := 4000  # the server explained why; don't retry
 
 var active := false
+var ask_after := 20.0  # seconds of silence before asking whether the server is still there
+var patience := 8.0  # seconds to wait for it to connect or answer
 
 var _socket: WebSocketPeer
 var _base := ""
-var _code := ""
+var _room := ""  # the code, and after joining the room's own id
+var _looking := false  # not in a room yet: asking which ones are nearby
+var _closing: Array[WebSocketPeer] = []
 var _resume := ""
 var _opened := false
 var _outbox: Array[Dictionary] = []
 var _send_t := 0.0
 var _retry_t := -1.0
+var _fails := 0  # in a row
+var _quiet := 0.0  # seconds since anything arrived
+var _asked := false
 
 
 ## base is like "ws://192.168.1.20:8787" or "wss://example.com".
 func join(base: String, code: String) -> void:
+	rejoin(base, code, "")
+
+
+## With the key of a room this headset was let in to.
+func rejoin(base: String, room: String, resume: String) -> void:
+	leave()
 	_base = base
-	if code != _code:
-		_resume = ""
-	_code = code
-	_opened = false
+	_resume = resume
+	_room = room
+	_looking = false
 	_open()
 
 
+## Asks for the rooms on this network. The answers arrive as "nearby" messages.
+func look_nearby(base: String) -> void:
+	leave()
+	_base = base
+	_resume = ""
+	_looking = true
+	_open()
+
+
+## Asks to be let in to a nearby room.
+func knock(id: String) -> void:
+	send({"t": "knock", "id": id})
+
+
 func leave() -> void:
+	if active and is_open():
+		while not _outbox.is_empty():
+			_flush()
 	active = false
+	_opened = false
 	_retry_t = -1.0
+	_fails = 0
 	_outbox.clear()
 	if _socket:
 		_socket.close()
+		_closing.append(_socket)  # _process sees it through
+		_socket = null
+
+
+func send_stroke(id: int, group: int, wire: PackedInt32Array, color := "") -> void:
+	begin_stroke(id, group, color)
+	for i in range(0, wire.size(), 4000):
+		send({"t": "pts", "id": id, "p": wire.slice(i, i + 4000)})
+	send({"t": "end", "id": id})
+
+
+func begin_stroke(id: int, group: int, color: String) -> void:
+	var m := {"t": "begin", "id": id, "g": group}
+	if color != "":
+		m.c = color
+	send(m)
 
 
 func is_open() -> bool:
-	return active and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN
+	return active and _socket and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN
 
 
 ## True on the frame just before a bundle goes out: the moment to add pen points.
@@ -59,19 +111,30 @@ func send(message: Dictionary) -> void:
 
 func _open() -> void:
 	active = true
+	_quiet = 0.0
+	_asked = false
 	_outbox.clear()
 	_socket = WebSocketPeer.new()
 	_socket.inbound_buffer_size = 4 * 1024 * 1024
 	_socket.outbound_buffer_size = 1024 * 1024
 	_socket.max_queued_packets = 4096
-	var url := "%s/ws?role=quest&room=%s" % [_base, _code]
-	if _resume != "":
-		url += "&resume=" + _resume
+	var url := "%s/ws?v=%d&role=" % [_base, PROTOCOL]
+	url += "nearby" if _looking else "quest&room=%s&resume=%s" % [_room, _resume]
 	if _socket.connect_to_url(url) != OK:
-		_retry_t = RETRY_SECONDS
+		_try_later()
+
+
+func _try_later() -> void:
+	_retry_t = minf(RETRY_SECONDS * pow(2.0, _fails), RETRY_MOST)
+	_fails += 1
+	lost.emit()
 
 
 func _process(delta: float) -> void:
+	for old: WebSocketPeer in _closing.duplicate():
+		old.poll()
+		if old.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+			_closing.erase(old)
 	if not active:
 		return
 	if _retry_t >= 0.0:
@@ -80,22 +143,45 @@ func _process(delta: float) -> void:
 			_open()
 		return
 	_socket.poll()
+	_quiet += delta
 	match _socket.get_ready_state():
 		WebSocketPeer.STATE_OPEN:
 			while active and _socket.get_available_packet_count() > 0:
+				_quiet = 0.0
+				_asked = false
 				_receive(JSON.parse_string(_socket.get_packet().get_string_from_utf8()))
 			_send_t -= delta
 			if active and _send_t <= 0.0:
 				_send_t = 1.0 / RATE
 				_flush()
+			if active and _quiet > ask_after + patience:
+				_give_up()
+			elif active and _quiet > ask_after and not _asked:
+				_asked = true
+				_socket.send_text(PING)
+		WebSocketPeer.STATE_CONNECTING:
+			if _quiet > patience:
+				_give_up()
 		WebSocketPeer.STATE_CLOSED:
-			if _socket.get_close_code() == REFUSED or not _opened:
-				active = false
-				var reason := _socket.get_close_reason()
-				refused.emit(reason if reason != "" else "Couldn't reach the server. Check the Wi-Fi and try again.")
-			else:
-				_retry_t = RETRY_SECONDS
-				lost.emit()
+			_on_closed(_socket.get_close_code(), _socket.get_close_reason())
+
+
+## The connection died without either end being told.
+func _give_up() -> void:
+	_socket.close(-1)  # at once, since nobody is there to say goodbye to
+	_on_closed(-1, "")
+
+
+## `reason` is "why: what to tell the player" if the server gave one.
+func _on_closed(code: int, reason: String) -> void:
+	if code == REPLACED:
+		_refuse("taken", "Another headset has joined this room.")
+	elif code == REFUSED and reason != "":
+		_refuse(reason.get_slice(": ", 0), reason.substr(reason.find(": ") + 2))
+	elif _looking or _opened:
+		_try_later()
+	else:
+		_refuse("unreachable", "Couldn’t reach the server. Check the connection and try again.")
 
 
 func _receive(message: Variant) -> void:
@@ -103,10 +189,28 @@ func _receive(message: Variant) -> void:
 		for m in message:
 			_receive(m)
 	elif message is Dictionary:
-		if message.get("t") == "joined":
+		var t: String = str(message.get("t"))
+		if t in ["joined", "nearby"] and int(message.get("v", 0)) < PROTOCOL:
+			_refuse("update-server", "This server needs updating before this app can use it.")
+			return
+		if t == "admitted":
+			leave()
+			admitted.emit(str(message.get("room")), str(message.get("resume")))
+			return
+		elif t == "joined":
 			_opened = true
+			_fails = 0
+			_looking = false
 			_resume = str(message.get("resume", ""))
+			_room = str(message.get("room", _room))
+		elif t == "nearby":
+			_fails = 0
 		received.emit(message)
+
+
+func _refuse(why: String, reason: String) -> void:
+	leave()
+	refused.emit(why, reason)
 
 
 ## Sends one bundle. A backlog, such as a whole drawing after a reconnect, goes out

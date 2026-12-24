@@ -1,115 +1,66 @@
-// The phones' view: redraws the artist's strokes in 3D from the artist's own viewpoint.
-import * as THREE from "/vendor/three/build/three.module.js";
-import { InkBatches, INDICES_PER_RING, SIDES, ringIndices } from "./ink-batches.js";
+// A room, for everyone without the headset: the artist's drawing in 3D from the
+// artist's own viewpoint, and the game around it.
+import { PerspectiveCamera } from "/vendor/three/build/three.module.js";
+import { createStage } from "./stage.js";
+import { createViews, listenForZoom, VIEWS } from "./views.js";
+import { TINTS } from "./tints.js";
+import { keepAlive, retryDelay } from "./alive.js";
+import { fullToday, isFull } from "./limit.js";
+import { badges } from "./people.js";
+import { saveGame } from "./past-games.js";
+import { savedName, saveName, savedRoom, saveRoom, forgetRoom } from "./memory.js";
 
 const $ = (id) => document.getElementById(id);
 const viewerId = location.pathname.split("/").pop();
-$("name").value = localStorage.getItem("ws-name") ?? "";
+const known = savedRoom()?.id === viewerId ? savedRoom() : null;
+const host = known?.code ? known : null; // this browser created the room
 
 // ---------------------------------------------------------------- scene
 // Godot and three.js share the same axes (right-handed, Y up, -Z forward), so
 // positions and rotations from the headset are used as they are.
 const canvas = $("view");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-renderer.setClearColor(0xffffff);
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 60);
-camera.position.set(0, 1.6, 0.6); // until the first head pose arrives
+const { renderer, scene, camera, ink, setScenery, setTint, figure } = createStage(canvas);
+const views = createViews({ ink, camera, figure });
+let dirty = true; // the picture needs drawing again
 
-// Ink: near-black, with just enough shading to read as a solid line in space.
-const inkMaterial = new THREE.ShaderMaterial({
-  vertexShader: `
-    varying float shade;
-    void main() {
-      shade = max(dot(normal, vec3(0.36, 0.86, 0.36)), 0.0);
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }`,
-  fragmentShader: `
-    varying float shade;
-    void main() { gl_FragColor = vec4(mix(vec3(0.035), vec3(0.27, 0.27, 0.29), shade * shade), 1.0); }`,
-});
-
-// A floor of faint dots that fades into the white, for a sense of up and down.
-const floor = new THREE.Mesh(
-  new THREE.PlaneGeometry(24, 24).rotateX(-Math.PI / 2),
-  new THREE.ShaderMaterial({
-    vertexShader: `
-      varying vec2 at;
-      void main() { at = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      varying vec2 at;
-      void main() {
-        vec2 cell = (fract(at * 2.0) - 0.5) * 0.5;
-        float edge = fwidth(length(at)) + 0.001;
-        float spot = 1.0 - smoothstep(0.011, 0.011 + edge, length(cell));
-        gl_FragColor = vec4(vec3(1.0 - 0.22 * spot * (1.0 - smoothstep(2.0, 9.0, length(at)))), 1.0);
-      }`,
-  }),
-);
-scene.add(floor);
-
-const ink = new InkBatches({
-  create(rings) {
-    const geometry = new THREE.BufferGeometry();
-    const attribute = () => new THREE.BufferAttribute(new Float32Array(rings * SIDES * 3), 3).setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute("position", attribute());
-    geometry.setAttribute("normal", attribute());
-    geometry.setIndex(new THREE.BufferAttribute(ringIndices(rings), 1));
-    const object = new THREE.Mesh(geometry, inkMaterial);
-    object.frustumCulled = false; // the drawing is nearly always in view
-    scene.add(object);
-    return { rings, object, geometry, pos: geometry.attributes.position.array, nor: geometry.attributes.normal.array };
-  },
-  update({ geometry }, from, to, drawn) {
-    for (const a of [geometry.attributes.position, geometry.attributes.normal]) {
-      a.addUpdateRange(from * SIDES * 3, (to - from) * SIDES * 3);
-      a.needsUpdate = true;
-    }
-    geometry.setDrawRange(0, Math.max(drawn - 1, 0) * INDICES_PER_RING);
-  },
-  remove({ object, geometry }) {
-    scene.remove(object);
-    geometry.dispose();
-  },
-});
-
-// ---------------------------------------------------------------- camera
-// Head poses arrive 15 times a second. Easing twice hides the steps between them.
-const goal = { p: camera.position.clone(), q: camera.quaternion.clone(), seen: false };
-const eased = { p: camera.position.clone(), q: camera.quaternion.clone() };
-const EASE = 16; // higher follows the head more tightly
-
-function setPose(pose) {
-  if (!pose) return;
-  goal.p.fromArray(pose.p);
-  goal.q.fromArray(pose.q).normalize();
-  if (goal.seen) return;
-  goal.seen = true;
-  for (const v of [eased, { p: camera.position, q: camera.quaternion }]) { v.p.copy(goal.p); v.q.copy(goal.q); }
-  dirty = true;
-}
-
-function moveCamera(dt) {
-  if (camera.position.distanceToSquared(goal.p) < 1e-8 && camera.quaternion.angleTo(goal.q) < 1e-4) return false;
-  const k = 1 - Math.exp(-EASE * dt);
-  eased.p.lerp(goal.p, k);
-  eased.q.slerp(goal.q, k);
-  camera.position.lerp(eased.p, k);
-  camera.quaternion.slerp(eased.q, k);
-  return true;
+function changeTint(name) {
+  const tint = TINTS[name] ?? TINTS.white;
+  setTint(name);
+  // Words that sit straight on the picture take the color of the ink.
+  document.body.style.setProperty("--on-space", tint.ink);
+  document.body.style.setProperty("--space", tint.space);
+  document.body.classList.toggle("night", name === "night");
+  touched();
 }
 
 // ---------------------------------------------------------------- network
-const say = (text) => { $("status").textContent = text; };
+let socket, retry;
+let misses = 0; // connections in a row that failed
 
 function connect(name) {
-  const ws = new WebSocket(`${location.origin.replace("http", "ws")}/ws?role=viewer&room=${viewerId}&name=${encodeURIComponent(name)}`);
-  ws.onmessage = (ev) => { for (const m of [JSON.parse(ev.data)].flat()) handle(m); };
-  ws.onclose = (ev) => {
-    if (ev.code === 4000) return; // the server told us why; don't retry
-    say("Disconnected. Reconnecting…");
-    setTimeout(() => connect(name), 1500);
+  const ws = socket = new WebSocket(`${location.origin.replace("http", "ws")}/ws?role=viewer&room=${viewerId}&name=${encodeURIComponent(name)}`);
+  socket.onopen = () => { misses = 0; if (host?.hostKey) tell({ t: "host", key: host.hostKey }); };
+  socket.onmessage = (ev) => { for (const m of [JSON.parse(ev.data)].flat()) handle(m); };
+  const closed = (ev) => {
+    if (ev?.code === 4000) return; // the server told us why; don't retry
+    $("turn").textContent = "Disconnected. Reconnecting…";
+    misses += 1;
+    if (misses % 4 === 2) isFull().then((full) => { if (full) { clearTimeout(retry); end(fullToday()); } });
+    retry = setTimeout(() => connect(name), retryDelay(misses));
   };
+  socket.onclose = closed;
+  keepAlive(ws, () => {
+    ws.onclose = ws.onmessage = null; // a dead connection can take minutes to say it has closed
+    ws.close();
+    closed();
+  });
+}
+
+// Returns whether it could be sent.
+function tell(m) {
+  if (socket?.readyState !== WebSocket.OPEN) return false;
+  socket.send(JSON.stringify(m));
+  return true;
 }
 
 function handle(m) {
@@ -117,39 +68,229 @@ function handle(m) {
     case "snapshot":
       if (m.part === 0) {
         ink.clear();
-        setPose(m.pose);
+        views.setPose(m.pose);
+        changeScenery(m.scene);
+        changeTint(m.tint);
+        log = m.log;
+        fresh = true;
         setRound(m.round);
+        clearKnocks(); // the server repeats any that are still waiting
       }
-      for (const s of m.strokes) ink.load(s.id, s.p);
-      dirty = true;
+      for (const s of m.strokes) ink.load(s.id, s.p, s.c);
+      touched();
       break;
-    case "begin": ink.begin(m.id); break;
+    case "begin": ink.begin(m.id, m.c); break;
     case "pts": ink.points(m.id, m.p); break;
     case "end": ink.end(m.id); break;
-    case "remove": for (const id of m.ids) ink.remove(id); dirty = true; break;
-    case "clear": ink.clear(); dirty = true; break;
-    case "pose": setPose(m); break;
+    case "drag": ink.move(m.ids, m.p, m.q, false); break;
+    case "move": ink.move(m.ids, m.p, m.q, true); break;
+    case "remove": for (const id of m.ids) ink.remove(id); touched(); break;
+    case "clear": ink.clear(); views.forget(); touched(); break;
+    case "pose": views.setPose(m); break;
+    case "scene": changeScenery(m.name); break;
+    case "tint": changeTint(m.name); break;
     case "round": setRound(m.round); break;
-    case "room": say(m.quest ? `${m.viewers.length} watching` : "Waiting for the artist…"); break;
-    case "error": say(m.msg); break;
+    case "log": log = m.log; keepGame(); break;
+    case "verdict": showVerdict(m.verdict); break;
+    case "knock": knocks.set(m.id, m.number); showKnock(); break;
+    case "knock-over": knocks.delete(m.id); showKnock(); break;
+    case "room": setRoom(m); break;
+    case "error": end(m.why === "full-today" ? fullToday(m.until) : m.msg); break;
   }
 }
 
-// ---------------------------------------------------------------- round
-let roundEnds = 0;
-let bannerTimer;
+function changeScenery(name) {
+  setScenery(name || "blank").then(touched);
+}
 
-function setRound(round) {
+function end(text) {
+  if (/ended/.test(text)) forgetRoom();
+  $("game").hidden = $("name-form").hidden = true;
+  $("ended-text").textContent = text;
+  $("ended").hidden = false;
+}
+
+// ---------------------------------------------------------------- people
+let headset = null; // unknown until the first message
+const met = new Set(); // everyone seen in this room, for the list of past games
+
+function setRoom({ quest, viewers }) {
+  for (const n of viewers) met.add(n);
+  const { icons, count } = badges(viewers);
+  $("people").replaceChildren(...(count ? [Object.assign(document.createElement("b"), { textContent: count })] : icons.map(({ letter, color }) => {
+    const i = Object.assign(document.createElement("i"), { textContent: letter });
+    i.style.background = color;
+    return i;
+  })));
+  const text = `Watching: ${viewers.join(", ")}`;
+  $("people").setAttribute("aria-label", count ? `${count} watching` : text);
+  $("watching").textContent = text;
+  keepGame();
+  if (quest === headset) return;
+  headset = quest;
+  if (!quest) ink.dropCarried();
+  // The waiting card is in the way once there's something to watch.
+  showLobby(!quest);
+  showTurn();
+}
+
+function showLobby(on) {
+  $("lobby").hidden = !on;
+  $("close-lobby").hidden = !headset;
+  $("lobby-title").textContent = headset ? "Invite people" : "Waiting for the headset";
+  $("lobby-note").hidden = !!headset || !!host;
+  if (on) showGuess(false);
+  showResult();
+}
+
+if (host) {
+  $("invite").hidden = $("keys").hidden = false;
+  $("code").textContent = `${host.code.slice(0, 3)} ${host.code.slice(3)}`;
+  $("qr").innerHTML = host.qr; // an SVG from our own server
+  $("invite").addEventListener("click", () => { showMenu(false); showLobby(true); });
+  $("close-lobby").addEventListener("click", () => showLobby(false));
+  $("copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(host.joinUrl);
+      $("copy").textContent = "Copied the link";
+    } catch { // browsers allow copying only over https
+      prompt("Copy this link:", host.joinUrl);
+    }
+    setTimeout(() => { $("copy").textContent = "Copy the link"; }, 2500);
+  });
+}
+
+// ---------------------------------------------------------------- a headset asking to come in
+const knocks = new Map(); // id -> number
+function clearKnocks() { knocks.clear(); showKnock(); }
+function showKnock() {
+  const [first] = knocks;
+  $("knock").hidden = !first;
+  if (first) $("knock-number").textContent = first[1];
+}
+for (const [id, ok] of [["admit", true], ["refuse", false]]) {
+  $(id).addEventListener("click", () => {
+    const [knock] = knocks.keys();
+    tell({ t: "admit", id: knock, ok });
+    knocks.delete(knock);
+    showKnock();
+  });
+}
+
+// ---------------------------------------------------------------- menu
+function showMenu(on) {
+  $("menu").hidden = !on;
+  $("menu-button").setAttribute("aria-expanded", String(on));
+}
+$("menu-button").addEventListener("click", () => showMenu($("menu").hidden));
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest?.("#menu, #menu-button")) showMenu(false); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("menu").hidden) { showMenu(false); $("menu-button").focus(); } else showGuess(false);
+});
+
+$("leave").addEventListener("click", () => {
+  clearTimeout(retry);
+  if (socket) { socket.onclose = null; socket.close(1000); }
+  location.href = "/";
+});
+
+// ---------------------------------------------------------------- turns
+let round = null;
+let roundEnds = 0;
+let log = null;
+let fresh = true; // the first news since arriving isn't worth a celebration
+
+const HINTS = {
+  Thing: "It’s a thing", Action: "It’s an action", Place: "It’s a place", Character: "It’s a character",
+  Saying: "It’s a saying", Movie: "It’s a movie", Book: "It’s a book", Song: "It’s a song",
+};
+const RESULTS = { won: "They got it!", over: "Time’s up!", skipped: "Skipped." };
+
+function setRound(next) {
+  const before = round;
+  round = next;
   roundEnds = round?.state === "on" ? performance.now() + round.left * 1000 : 0;
   $("clock").hidden = !roundEnds;
-  clearTimeout(bannerTimer);
-  const text = { won: "Got it!", over: "Time’s up!" }[round?.state];
-  $("banner").hidden = !text;
-  if (text) {
-    $("banner").textContent = text;
-    bannerTimer = setTimeout(() => { $("banner").hidden = true; }, 5000);
-  }
+  if (round?.state === "won" && before?.state === "on" && !fresh) celebrate();
+  if (round?.state === "on" && before?.state !== "on") { $("guess-text").value = ""; $("verdict").textContent = ""; }
+  fresh = false;
+  $("guess-text").disabled = !roundEnds;
+  $("guess-label").textContent = roundEnds ? "What is it?" : "Wait for the next round to start";
+  showResult();
+  showTurn();
   tick();
+}
+
+function showResult() {
+  const title = RESULTS[round?.state];
+  if (title) {
+    $("result-title").textContent = `${round.by ? `${round.by} got it!` : title} It was`;
+    $("result-word").textContent = round.word ?? "";
+  }
+  $("result").hidden = !title || !$("lobby").hidden;
+  $("game").classList.toggle("ended", !$("result").hidden);
+}
+
+function showTurn() {
+  $("turn").textContent = !headset && round?.state !== "on" ? ""
+    : round?.state === "pick" ? "The artist is choosing a word"
+    : round?.state === "on" ? `Turn ${round.turn}. ${HINTS[round.cat] ?? "Guess out loud"}`
+    : RESULTS[round?.state] ? "Pass the headset, or play on"
+    : "Just doodling";
+}
+
+function keepGame() {
+  saveGame(viewerId, log, met);
+}
+
+// Ink strokes bursting out from behind the word.
+const RAYS = Array.from({ length: 14 }, (_, i) => {
+  const a = (i / 14) * Math.PI * 2, from = 52, to = i % 2 ? 78 : 92;
+  return `M${Math.cos(a) * from} ${Math.sin(a) * from * 0.7}L${Math.cos(a) * to} ${Math.sin(a) * to * 0.7}`;
+}).join("");
+const chime = new Audio("/static/correct.wav");
+let party;
+function celebrate() {
+  chime.play()?.catch(() => {}); // browsers stay silent until the page has been touched
+  $("rays").setAttribute("d", RAYS);
+  $("correct").hidden = true;
+  void $("correct").offsetWidth; // start the animation again
+  $("correct").hidden = false;
+  clearTimeout(party);
+  party = setTimeout(() => { $("correct").hidden = true; }, 1700);
+}
+
+// ---------------------------------------------------------------- guessing
+const VERDICTS = { right: "Correct!", close: "So close", wrong: "Not that" };
+const WAIT = "One moment, then try again";
+let asked = ""; // the guess waiting for an answer
+let askedAt = -Infinity;
+
+function showGuess(on) {
+  $("guess").hidden = !on;
+  $("game").classList.toggle("guessing", on);
+  if (on && roundEnds) $("guess-text").focus();
+}
+$("open-guess").addEventListener("click", () => { showMenu(false); if (headset) showLobby(false); showGuess(true); });
+$("close-guess").addEventListener("click", () => showGuess(false));
+$("guess").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("guess-text").value.trim();
+  const now = performance.now();
+  if (!text || !roundEnds) return;
+  if (now - askedAt < 1050) { $("verdict").textContent = WAIT; return; }
+  delete $("verdict").dataset.verdict;
+  if (!tell({ t: "guess", text })) { $("verdict").textContent = "Reconnecting. Try again in a moment"; return; }
+  askedAt = now;
+  asked = text;
+  $("verdict").textContent = "";
+});
+function showVerdict(verdict) {
+  if (verdict === "wait") { $("verdict").textContent = WAIT; return; } // the guess stays in the box
+  if ($("guess-text").value.trim() === asked) $("guess-text").value = "";
+  $("verdict").textContent = verdict === "right" ? VERDICTS.right : `${asked}: ${VERDICTS[verdict]}`;
+  $("verdict").dataset.verdict = verdict;
 }
 
 function tick() {
@@ -160,19 +301,59 @@ function tick() {
 }
 setInterval(tick, 250);
 
+// ---------------------------------------------------------------- views
+const thumbs = new Map([...$("views").children].map((b) => [b.dataset.view, b]));
+const thumbCamera = new PerspectiveCamera(70, 1, 0.05, 90);
+const stale = new Set(VIEWS); // thumbnails that no longer match
+let nextThumb = 0, thumbAt = 0;
+let plainThumbs = !scene; // without 3D graphics, or on a slow phone, icons are enough
+
+function choose(name) {
+  views.choose(name);
+  for (const [v, b] of thumbs) b.setAttribute("aria-pressed", String(v === name));
+  dirty = true;
+}
+for (const [name, b] of thumbs) b.addEventListener("click", () => choose(name));
+listenForZoom(canvas, views, () => { dirty = true; });
+
+// Draws one small picture now and then, using a corner of the big canvas, which is
+// painted over straight afterwards.
+function drawThumb(now) {
+  $("views").classList.toggle("plain", plainThumbs);
+  if (plainThumbs || now - thumbAt < 330) return false;
+  const name = VIEWS[nextThumb];
+  nextThumb = (nextThumb + 1) % VIEWS.length;
+  thumbAt = now;
+  if (!stale.delete(name)) return false;
+  const small = thumbs.get(name).querySelector("canvas");
+  const w = small.clientWidth || 96, h = small.clientHeight || 64;
+  const pw = Math.round(w * sharpness), ph = Math.round(h * sharpness);
+  if (small.width !== pw || small.height !== ph) { small.width = pw; small.height = ph; }
+  views.aimThumb(thumbCamera, name, w, h);
+  renderer.setViewport(0, 0, w, h);
+  renderer.setScissor(0, 0, w, h);
+  renderer.setScissorTest(true);
+  renderer.render(scene, thumbCamera);
+  small.getContext("2d").drawImage(canvas, 0, canvas.height - ph, pw, ph, 0, 0, pw, ph);
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, innerWidth, innerHeight);
+  return true;
+}
+
 // ---------------------------------------------------------------- drawing loop
-let dirty = true;
 let sharpness = Math.min(devicePixelRatio, 2);
+
+// Something in the space changed, so every view is out of date.
+function touched() {
+  dirty = true;
+  for (const v of VIEWS) stale.add(v);
+}
 
 function resize() {
   renderer.setPixelRatio(sharpness);
   renderer.setSize(innerWidth, innerHeight, false);
-  camera.aspect = innerWidth / innerHeight;
-  // An upright phone would see only a sliver of what the artist sees, so widen it.
-  const wide = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(Math.PI / 6) / camera.aspect));
-  camera.fov = Math.min(95, Math.max(70, wide));
-  camera.updateProjectionMatrix();
-  dirty = true;
+  views.resize(innerWidth, innerHeight);
+  touched();
 }
 addEventListener("resize", resize);
 
@@ -183,7 +364,7 @@ function watchSpeed(ms) {
   frames += 1;
   if (ms > 21) slow += 1;
   if (frames < 90) return;
-  if (slow > 45 && sharpness > 1) { sharpness = Math.max(1, sharpness * 0.75); resize(); }
+  if (slow > 45 && sharpness > 1) { sharpness = Math.max(1, sharpness * 0.75); plainThumbs = true; resize(); }
   frames = slow = 0;
 }
 
@@ -193,12 +374,15 @@ function frame(now) {
   const ms = now - before;
   before = now;
   const dt = Math.min(ms / 1000, 0.1);
-  const moved = moveCamera(dt);
   const drew = ink.advance(dt);
+  const moved = views.step(dt, now);
+  if (drew || views.stirred) for (const v of VIEWS) stale.add(v);
+  const thumb = !$("game").hidden && drawThumb(now);
   // Draw only when something changed, which spares the battery.
-  const needed = moved || drew || dirty;
+  const needed = moved || drew || dirty || thumb;
   if (needed) {
     dirty = false;
+    views.aimMain();
     renderer.render(scene, camera);
     if (drewBefore) watchSpeed(ms);
   }
@@ -210,21 +394,32 @@ async function stayAwake() {
   try { await navigator.wakeLock?.request("screen"); } catch { /* not allowed; fine */ }
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible" || canvas.hidden) return;
+  if (document.visibilityState !== "visible" || $("game").hidden) return;
   dirty = true;
   stayAwake();
 });
 
-$("name-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const name = $("name").value.trim();
-  localStorage.setItem("ws-name", name);
-  $("name").blur();
+// ---------------------------------------------------------------- coming in
+function enter(name) {
+  saveName(name);
+  saveRoom(known ?? { id: viewerId });
   $("name-form").hidden = true;
-  canvas.hidden = false;
-  $("hud").hidden = false;
-  resize();
+  $("game").hidden = false;
   connect(name);
   stayAwake();
-  requestAnimationFrame(frame);
+}
+
+$("name-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  $("name").blur();
+  enter($("name").value.trim());
 });
+
+resize();
+requestAnimationFrame(frame);
+if (known && savedName()) {
+  enter(savedName()); // you've already said who you are
+} else {
+  $("name").value = savedName();
+  $("name-form").hidden = false;
+}

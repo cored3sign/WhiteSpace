@@ -10,40 +10,7 @@
 <meta property="og:image" content="https://cored3sign.github.io/WhiteSpace/img/social.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="img/icon-square.svg">
-<style>
-:root { --ink: #111; --soft: #5f5f66; --line: #e4e4e7; font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif; color: var(--ink); background: #fff; color-scheme: light; }
-* { box-sizing: border-box; }
-body { margin: 0; line-height: 1.55; font-size: 1.08rem; }
-img, video { display: block; max-width: 100%; height: auto; }
-a { color: inherit; text-underline-offset: 0.2em; }
-.wrap { max-width: 68rem; margin: 0 auto; padding: 0 1.5rem; }
-h1 { font-size: clamp(2.3rem, 6vw, 4.2rem); line-height: 1.04; letter-spacing: -0.03em; margin: 0; text-wrap: balance; }
-h2 { font-size: clamp(1.6rem, 3.6vw, 2.4rem); line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 0.8rem; text-wrap: balance; }
-h3 { font-size: 1.1rem; margin: 0 0 0.2rem; }
-p { margin: 0 0 1rem; max-width: 38rem; }
-.soft { color: var(--soft); }
-header { padding-top: 2.2rem; }
-header .logo { width: 13rem; }
-.hero { display: grid; grid-template-columns: 1fr 1.25fr; align-items: center; gap: 1rem; padding: 1.5rem 0 3rem; }
-.hero p { font-size: 1.2rem; margin: 1.2rem 0 1.6rem; }
-.button { display: inline-block; background: var(--ink); color: #fff; text-decoration: none; font-weight: 650; padding: 0.8rem 1.5rem; border-radius: 99px; }
-.button:hover { background: #38383d; }
-a:focus-visible { outline: 3px solid #6aa3ff; outline-offset: 3px; }
-section { padding: 4rem 0; border-top: 1px solid var(--line); }
-.steps { list-style: none; counter-reset: s; padding: 0; margin: 2rem 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; }
-.steps li { counter-increment: s; }
-.steps li::before { content: counter(s); font-size: 2.6rem; font-weight: 800; line-height: 1; display: block; margin-bottom: 0.6rem; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; align-items: center; }
-.phone { width: 15rem; margin: 0 auto; border: 9px solid var(--ink); border-radius: 2.4rem; overflow: hidden; position: relative; }
-.phone span { position: absolute; left: 0; right: 0; top: 0.9rem; text-align: center; font-weight: 800; font-size: 1.4rem; }
-figure { margin: 0; }
-figcaption { color: var(--soft); font-size: 0.88rem; margin-top: 0.8rem; text-align: center; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1.4rem; margin: 1.5rem 0 0; }
-dt { font-weight: 700; } dd { margin: 0; }
-.wide { margin: 1.5rem 0; }
-footer { border-top: 1px solid var(--line); padding: 2rem 0 3rem; font-size: 0.9rem; color: var(--soft); }
-@media (max-width: 46rem) { .hero, .two, .steps { grid-template-columns: 1fr; } .two { gap: 2rem; } section { padding: 3rem 0; } }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="wrap">
@@ -52,7 +19,7 @@ footer { border-top: 1px solid var(--line); padding: 2rem 0 3rem; font-size: 0.9
     <div>
       <h1>Draw in the air. Guess out loud.</h1>
       <p class="soft">A party game for one Meta Quest and a room full of phones. One person draws in 3D. Everyone else sees it through their eyes.</p>
-      <a class="button" href="https://github.com/cored3sign/WhiteSpace">Get the code</a>
+      <a class="button" href="start.html">Get started</a>
     </div>
     <video id="boat" src="img/sailboat.mp4" poster="img/sailboat.png" width="1200" height="750" muted loop playsinline aria-label="A sailboat drawn in 3D, seen as the viewer moves around it"></video>
   </div>
@@ -63,8 +30,8 @@ footer { border-top: 1px solid var(--line); padding: 2rem 0 3rem; font-size: 0.9
     <h2>One headset is enough</h2>
     <ol class="steps">
       <li><h3>Scan</h3><p class="soft">Open a room and show the QR code. Phones join in the browser, with no app and no account.</p></li>
-      <li><h3>Draw</h3><p class="soft">The headset shows a secret word and starts a 90-second clock. No letters, no numbers.</p></li>
-      <li><h3>Shout</h3><p class="soft">Friends call out guesses. Got it? Pass the headset to the next artist.</p></li>
+      <li><h3>Draw</h3><p class="soft">The headset shows a secret word and starts a 90-second clock. Pick easy, medium or hard words for the room, and shuffle any you don’t like. No letters, no numbers.</p></li>
+      <li><h3>Shout</h3><p class="soft">Friends call out guesses or type them on their phones. Got it? Pass the headset on, or start the next word.</p></li>
     </ol>
   </section>
 
@@ -72,7 +39,7 @@ footer { border-top: 1px solid var(--line); padding: 2rem 0 3rem; font-size: 0.9
     <div>
       <h2>Phones see what the artist sees</h2>
       <p>WhiteSpace doesn’t stream video. It sends the lines themselves, and each phone redraws them from the artist’s viewpoint. The picture stays sharp on any screen, on ordinary Wi-Fi.</p>
-      <p>When the artist leans in or walks around the drawing, your view goes too.</p>
+      <p>When the artist leans in or walks around the drawing, your view goes too. Or switch to a wide view, or to a camera that shows the artist at work, and pinch to look closer.</p>
     </div>
     <figure>
       <div class="phone"><img src="img/phone.png" alt="The sailboat filling an upright phone screen, with a countdown at the top" width="500" height="1000"><span aria-hidden="true">1:12</span></div>
@@ -87,26 +54,57 @@ footer { border-top: 1px solid var(--line); padding: 2rem 0 3rem; font-size: 0.9
   </section>
 
   <section>
+    <h2>Draw somewhere</h2>
+    <p>Pick a park, a city street, an office, a living room or plain white. Everyone sees the same place.</p>
+    <p>Or pick My room and draw in your real room. Your friends see only the drawing, on a plain background.</p>
+    <img class="wide" src="img/scenes.png" alt="The same sailboat drawing in four white low-polygon scenes: a park, a city, an office and a home" width="1600" height="1000" loading="lazy">
+  </section>
+
+  <section>
+    <h2>Move a line after you’ve drawn it</h2>
+    <p>Touch a line and it turns blue. Hold the grip button to carry it somewhere better, or point at its X and pull the trigger to delete it. The arrow on each controller shows exactly where you’re touching.</p>
+    <img class="wide" src="img/grab.png" alt="One wave under the sailboat is highlighted in blue, ready to move" width="1600" height="1000" loading="lazy">
+  </section>
+
+  <section>
+    <h2>Everything on one pad</h2>
+    <p>Hold the grip button and a pad floats in front of you, with who’s watching, the clock, the next clue, the scene and the colors. Let go and it’s gone.</p>
+    <img class="wide" src="img/menu.png" alt="The pad: three viewers, a clock, buttons for new clue, scene, space, stroke, they got it and leave room, and six clue shapes" width="1600" height="1000" loading="lazy">
+  </section>
+
+  <section>
+    <h2>Not only white</h2>
+    <p>Choose from seven colors for the space. The ink changes with them, so it always stands out.</p>
+    <img class="wide" src="img/colors.png" alt="The sailboat in a park in six colors: butter, blush, mint, sky, lilac and night" width="1600" height="667" loading="lazy">
+  </section>
+
+  <section>
+    <h2>Not only one ink</h2>
+    <p>Pick a stroke color from the pad: red for the roof, green for the tree. Change the space later and each color adjusts so you can still see it.</p>
+    <img class="wide" src="img/strokes.png" alt="The same sailboat drawn in several stroke colors, on white and at night" width="1600" height="500" loading="lazy">
+  </section>
+
+  <section>
     <h2>A few classic clues</h2>
-    <p>Sounds like. Movie. Book. This one. Song. Plus. Each is one button away, ready to drop into the drawing.</p>
+    <p>Sounds like. Movie. Book. This one. Song. Plus. Pick one from the pad and drop it into the drawing.</p>
     <img class="wide" src="img/shapes.png" alt="Six clue shapes: an ear, a movie camera, a book, an arrow, a music note and a plus sign" width="1600" height="330" loading="lazy">
   </section>
 
   <section>
-    <h2>Look down to learn the controls</h2>
-    <p>Glance at your hands and each button tells you what it does. It works with the controllers from Quest 2 and Quest 3.</p>
-    <img class="wide" src="img/callouts.png" alt="Two controllers with labels: hold to draw, undo, move and turn, clue shapes, secret word" width="1440" height="560" loading="lazy">
+    <h2>Look at your hands to learn the controls</h2>
+    <p>Each button tells you what it does, and both controllers work the same way, so either hand can draw. It works with the controllers from Quest 2 and Quest 3.</p>
+    <img class="wide" src="img/callouts.png" alt="Two controllers with the same labels: hold to draw, undo, redo, move and turn, and hold for the pad or to move a line" width="1600" height="560" loading="lazy">
   </section>
 
   <section class="two">
     <div>
       <h2>Free, open and private</h2>
-      <p>WhiteSpace is MIT-licensed. There are no ads, accounts or tracking. The secret word never leaves the headset, and a drawing is deleted soon after everyone leaves.</p>
+      <p>WhiteSpace is MIT-licensed. There are no ads, accounts or tracking. Only the artist sees the secret word until the round ends, and a drawing is deleted soon after everyone leaves.</p>
     </div>
     <div>
       <h2>Where it stands</h2>
-      <p>It’s in development. Today you can build it and play on your own Wi-Fi. A beta on SideQuest is planned next, then the Meta Horizon Store.</p>
-      <p><a href="https://github.com/cored3sign/WhiteSpace#readme">Build it yourself</a> or <a href="https://github.com/cored3sign/WhiteSpace/issues">share an idea</a>.</p>
+      <p>It’s in development. Today you can build the headset app and play at home, or anywhere with your own free server. A beta on SideQuest is planned next, then the Meta Horizon Store.</p>
+      <p><a href="start.html">Get started</a>, <a href="https://github.com/cored3sign/WhiteSpace">get the code</a> or <a href="https://github.com/cored3sign/WhiteSpace/issues">share an idea</a>.</p>
     </div>
   </section>
 </main>

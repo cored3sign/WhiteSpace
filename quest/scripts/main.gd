@@ -1,63 +1,69 @@
 extends Node3D
 ## WhiteSpace for Quest.
 ##
-## Flow: reach the server -> enter the 6-digit room code -> draw. Hold a trigger to
-## draw, and press harder for a thicker line. Strokes and the head pose go to the
-## server, which passes them to the phones.
+## Flow: the lobby (room, scene and color) -> take turns drawing.
+## Hold a trigger to draw, and press harder for a thicker line. Hold grip for the pad.
+## Strokes, the head and the hands go to the server, which passes them to the phones
+## and runs the game.
 ##
-## With "whitespace/relay_url" set in the project settings, the app uses that
-## public relay. Otherwise it looks for a local server on the same Wi-Fi.
-
-const HTTP_PORT := 8787
-const DISCOVERY_PORT := 8788
-const DISCOVER_MSG := "WHITESPACE_DISCOVER"
-const HERE_MSG := "WHITESPACE_HERE"
-const CODE_LENGTH := 6
+## It looks for rooms on the same Wi-Fi and on a server on the internet: the one the
+## player typed in, or else "whitespace/relay_url" in the project settings.
 
 const SPACING := 0.004  # metres between pen points
-const ROUND_SECONDS := 90
+const LOST_DISTANCE := 2.5  # metres from the latest stroke before the way back appears
 const REFRESH_RATE := 90.0
 
-enum State { DISCOVERING, ENTER_CODE, CONNECTING, DRAWING }
+enum State { LOBBY, CONNECTING, DRAWING }
 
-var state := State.DISCOVERING
+var state := State.LOBBY
 var origin := XROrigin3D.new()
 var camera := XRCamera3D.new()
 var canvas := StrokeCanvas.new()
 var teleporter := Teleporter.new()
-var shapes := ShapeMenu.new()
+var shape := ShapeInHand.new()
+var pad := Pad.new()
+var chimes := Chimes.new()
 var link := RelayLink.new()
+var finder := RoomFinder.new()
+var history := DrawingHistory.new(canvas, link)
+var grabber := Grabber.new()
+var scenery := Scenery.new()
+var ground := MeshInstance3D.new()
+var lobby := HeadsetLobby.new()
+var turns := Turns.new()
+var dimmer := Dimmer.new()
+var way_back := Floater.new()  # holds the "Back to drawing" button
+var way_back_button: RayButton
 var hands: Array[Hand] = []
 var status := Label3D.new()
-var keypad := Node3D.new()
-var code_label: Label3D
-var game_panel := Node3D.new()
-var game_title: Label3D
-var game_buttons := {}  # name -> RayButton
-var word_card := Label3D.new()
 var laser: MeshInstance3D
 
-var _buttons: Array[RayButton] = []
+var tint := "white"
+var stroke := ""  # the pen's color, or "" for the ink of the space
+
 var _hovered: RayButton
+var _env := Environment.new()
+var _floor_material := ShaderMaterial.new()
+var _poke_wait := 0.0  # after touching a button
+var _status_left := 0.0  # seconds before the message goes
+var _people := []
+var _parted := false
+var _pressing: Hand  # the hand whose press is being handled
 var _pens := {}  # hand -> { id, last, width, wire }
 var _next_id := int(Time.get_unix_time_from_system() * 1000.0)
-var _typed := ""
-var _code := ""
+var _drawn_from := Vector3.INF  # where the player stood for the latest stroke
 var _pose_t := 0.0
 var _last_pose := Transform3D(Basis(), Vector3.INF)
-var _server_ids := {}  # stroke ids in the server's snapshot, after joining
+var _last_hands: Array[Transform3D] = [Transform3D(), Transform3D()]
+var _touching := {}  # hand -> whether its tip is on a line, for the callouts
+var _fresh := true  # in this room for the first time, so the server's drawing counts
 var _server_strokes := []
+var _first_round := {}  # as it stood on arrival
 
-var _words := Words.new()
-var _word: Array[String] = ["", ""]
-var _round_left := -1.0  # seconds; below zero means no round
-var _shown_seconds := -1
-
-var _udp := PacketPeerUDP.new()
-var _probe := HTTPRequest.new()
-var _base := ""
-var _discover_t := 0.0
-var _discovering_for := 0.0
+var _checker := HTTPRequest.new()  # for a server address someone typed
+var _checking := ""
+var _drops := 0  # connections lost in a row, while in a room
+var _troubled := false  # the message on show is about the servers
 
 var _refresh := 0.0
 var _slow_for := 0.0
@@ -66,23 +72,28 @@ var _slow_for := 0.0
 func _ready() -> void:
 	_start_xr()
 	_build_world()
-	_build_keypad()
-	_build_game_panel()
 	link.received.connect(_on_message)
-	link.refused.connect(_back_to_code)
-	link.lost.connect(func() -> void: _set_status("Connection lost. Reconnecting…"))
+	link.refused.connect(func(why: String, reason: String) -> void:
+		if state != State.CONNECTING:
+			_back_to_lobby(reason)
+		else:
+			finder.try_next(link, why, reason))
+	link.lost.connect(_on_lost)
 	add_child(link)
-	_probe.timeout = 1.5
-	_probe.request_completed.connect(_on_probe)
-	add_child(_probe)
-
-	var relay: String = ProjectSettings.get_setting("whitespace/relay_url", "")
-	if relay != "":
-		_found_server(relay.trim_suffix("/").replace("https://", "wss://"))
-	else:
-		_udp.set_broadcast_enabled(true)
-		_udp.bind(0)
-		_set_status("Looking for the WhiteSpace server on your Wi-Fi…")
+	finder.rooms.connect(func(list: Array) -> void: lobby.show_rooms(list, finder.address()))
+	finder.knocking.connect(lobby.show_number)
+	finder.refused.connect(func(why: String) -> void:
+		lobby.show_page("rooms")
+		_set_status("They didn’t let you in.\nTry again in half a minute, or enter the code." if why == "no" else "Nobody could let you in just now.\nTry again, or enter the code."))
+	finder.let_in.connect(_enter)
+	finder.joining_failed.connect(_on_joining_failed)
+	finder.trouble.connect(_on_trouble)
+	add_child(finder)
+	_checker.timeout = 8.0
+	_checker.request_completed.connect(func(result: int, code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
+		_on_server_checked(result, code, headers, body, _checking))
+	add_child(_checker)
+	_open_lobby("")
 
 
 # ------------------------------------------------------------------ headset
@@ -93,6 +104,10 @@ func _start_xr() -> void:
 		push_warning("OpenXR is not running; showing a flat preview.")
 		return
 	get_viewport().use_xr = true
+	Scenery.see_through = XRInterface.XR_ENV_BLEND_MODE_ALPHA_BLEND in xr.get_supported_environment_blend_modes()
+	xr.pose_recentered.connect(func() -> void:
+		lobby.reset()
+		turns.reset())
 	xr.session_begun.connect(func() -> void:
 		var rates := xr.get_available_display_refresh_rates()
 		if REFRESH_RATE in rates:
@@ -113,7 +128,7 @@ func _watch_speed(delta: float) -> void:
 # ------------------------------------------------------------------ world
 
 func _build_world() -> void:
-	var env := Environment.new()
+	var env := _env
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color.WHITE
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -137,15 +152,56 @@ func _build_world() -> void:
 
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(24, 24)
-	var floor_material := ShaderMaterial.new()
-	floor_material.shader = preload("res://shaders/floor.gdshader")
-	plane.material = floor_material
-	var ground := MeshInstance3D.new()
+	_floor_material.shader = preload("res://shaders/floor.gdshader")
+	plane.material = _floor_material
 	ground.mesh = plane
 	add_child(ground)
 
+	add_child(scenery)
 	add_child(canvas)
-	add_child(shapes)
+	add_child(shape)
+	add_child(chimes)
+	grabber.canvas = canvas
+	grabber.link = link
+	grabber.history = history
+	add_child(grabber)
+	lobby.join.connect(_join)
+	lobby.knock.connect(finder.knock)
+	lobby.gave_up.connect(func() -> void:
+		finder.cancel()
+		lobby.show_page("rooms"))
+	lobby.server_typed.connect(_check_server)
+	lobby.server_dropped.connect(func() -> void:
+		_checker.cancel_request()
+		Servers.forget()
+		_find_rooms()
+		lobby.show_page("rooms"))
+	lobby.server_left.connect(_checker.cancel_request)
+	lobby.scene_chosen.connect(_change_scene)
+	lobby.tint_chosen.connect(_change_tint)
+	add_child(lobby)
+	turns.asked.connect(_ask_game)
+	turns.opened.connect(_on_card_opened)
+	add_child(turns)
+	add_child(dimmer)
+	add_child(turns.card)  # not inside the panel, which is closed while drawing
+	add_child(turns.party)
+	pad.asked.connect(_ask_game)
+	pad.scene_chosen.connect(_change_scene)
+	pad.tint_chosen.connect(_change_tint)
+	pad.stroke_chosen.connect(_change_stroke)
+	pad.shape_chosen.connect(_take_shape)
+	pad.leaving.connect(_leave_room)
+	pad.card_wanted.connect(_close_pad)
+	add_child(pad)
+	_change_tint("white")
+	way_back.distance = 1.0
+	way_back.height = 0.2
+	way_back.visible = false
+	way_back_button = RayButton.new().setup("Back to drawing", "back", 0.26, true)
+	way_back_button.pressed.connect(_go_back)
+	way_back.add_child(way_back_button)
+	add_child(way_back)
 	teleporter.moved.connect(_on_moved)
 	add_child(teleporter)
 
@@ -154,23 +210,20 @@ func _build_world() -> void:
 		origin.add_child(hand)
 		hands.append(hand)
 		_pens[hand] = {"id": -1, "last": Vector3.ZERO, "width": 0.0, "wire": PackedInt32Array()}
-		hand.shapes_pressed.connect(_toggle_shapes.bind(hand))
 		hand.undo_pressed.connect(_undo)
 		hand.undo_held.connect(_clear)
-		hand.menu_pressed.connect(_toggle_game_panel)
+		hand.redo_pressed.connect(_redo)
+		grabber.add_hand(hand)
+	_mark_place()
 
-	_style(status, 40, 0.0008)
+	status.font_size = 40
+	status.pixel_size = 0.0008
+	status.modulate = Color(0.07, 0.07, 0.07)
+	status.outline_size = 12
+	status.outline_modulate = Color.WHITE
 	status.width = 900
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(status)
-
-	_style(word_card, 56, 0.0005)
-	word_card.outline_size = 16
-	word_card.outline_modulate = Color.WHITE
-	word_card.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	word_card.position = Vector3(0, 0.12, -0.06)
-	word_card.visible = false
-	hands[0].grip.add_child(word_card)
 
 	var beam := BoxMesh.new()
 	beam.size = Vector3(0.0015, 0.0015, 1.0)
@@ -184,52 +237,6 @@ func _build_world() -> void:
 	add_child(laser)
 
 
-func _style(label: Label3D, font_size: int, pixel: float) -> void:
-	label.font_size = font_size
-	label.pixel_size = pixel
-	label.modulate = Color(0.07, 0.07, 0.07)
-	label.outline_size = 0
-
-
-func _title(parent: Node3D, font_size: int, y: float) -> Label3D:
-	var label := Label3D.new()
-	_style(label, font_size, 0.0006)
-	label.position.y = y
-	parent.add_child(label)
-	return label
-
-
-func _button(parent: Node3D, text: String, value: String, at: Vector2, width: float, strong: bool, on_press: Callable) -> RayButton:
-	var b := RayButton.new().setup(text, value, width, strong)
-	b.position = Vector3(at.x, at.y, 0)
-	b.pressed.connect(on_press)
-	parent.add_child(b)
-	_buttons.append(b)
-	return b
-
-
-func _build_keypad() -> void:
-	keypad.visible = false
-	add_child(keypad)
-	code_label = _title(keypad, 96, 0.17)
-	var keys := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "OK"]
-	for i in keys.size():
-		var at := Vector2((i % 3 - 1) * 0.105, 0.075 - (i / 3) * 0.075)
-		_button(keypad, keys[i], keys[i], at, 0.095, keys[i] == "OK", _on_key)
-
-
-func _build_game_panel() -> void:
-	game_panel.visible = false
-	add_child(game_panel)
-	game_title = _title(game_panel, 72, 0.11)
-	for def in [
-		["start", "Start", -0.105, 0.0, true], ["another", "Another word", 0.105, 0.0, false],
-		["won", "They got it!", -0.105, 0.0, true], ["stop", "End round", 0.105, 0.0, false],
-		["close", "Close", 0.0, -0.075, false],
-	]:
-		game_buttons[def[0]] = _button(game_panel, def[1], def[0], Vector2(def[2], def[3]), 0.2, def[4], _on_game)
-
-
 ## Places a panel in front of the player, facing them.
 func _place_in_front(node: Node3D, distance: float, drop: float) -> void:
 	var cam := camera.global_transform
@@ -240,84 +247,235 @@ func _place_in_front(node: Node3D, distance: float, drop: float) -> void:
 	node.global_transform = Transform3D(Basis.looking_at(at - cam.origin), at)
 
 
-func _set_status(text: String) -> void:
+## Says something in the distance. In a room it goes away after a few seconds, unless
+## `seconds` is zero.
+func _set_status(text: String, seconds := 4.0) -> void:
+	_troubled = false
 	status.text = text
-	_place_in_front(status, 1.6, -0.55)
+	status.visible = text != ""
+	_status_left = seconds if state == State.DRAWING else 0.0
+	_place_status()
 
 
-# ------------------------------------------------------------------ finding a local server
-
-func _discover(delta: float) -> void:
-	_discover_t -= delta
-	_discovering_for += delta
-	if _discover_t <= 0.0:
-		_discover_t = 1.0
-		_udp.set_dest_address("255.255.255.255", DISCOVERY_PORT)
-		_udp.put_packet(DISCOVER_MSG.to_utf8_buffer())
-		# For networks that block broadcasts: a server reached over the USB cable
-		# with `adb reverse tcp:8787 tcp:8787`.
-		if _discovering_for > 3.0 and _probe.get_http_client_status() == HTTPClient.STATUS_DISCONNECTED:
-			_probe.request("http://127.0.0.1:%d/privacy" % HTTP_PORT)
-		if _discovering_for > 6.0:
-			_set_status("Still looking for the server…\nIs it running on a computer on the same Wi-Fi?")
-	while _udp.get_available_packet_count() > 0:
-		var text := _udp.get_packet().get_string_from_utf8().strip_edges()
-		if text.begins_with(HERE_MSG):
-			var parts := text.split(" ")
-			var port := int(parts[1]) if parts.size() > 1 else HTTP_PORT
-			_found_server("ws://%s:%d" % [_udp.get_packet_ip(), port])
-			return
+## Under the open menu, or else in the distance.
+func _place_status() -> void:
+	var menu: Floater = _menu()
+	if menu:
+		status.global_transform = menu.global_transform * Transform3D(Basis(), Vector3(0, -0.37, 0))
+	else:
+		_place_in_front(status, 1.6, -0.55)
 
 
-func _on_probe(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray) -> void:
-	if state == State.DISCOVERING and result == HTTPRequest.RESULT_SUCCESS and code == 200:
-		_found_server("ws://127.0.0.1:%d" % HTTP_PORT)
+## The menu that's open and follows the player, or null.
+func _menu() -> Floater:
+	return lobby if lobby.visible else turns if turns.visible else null
 
 
-func _found_server(base: String) -> void:
-	_base = base
-	_udp.close()
-	_ask_code("Open the lobby page and create a room.\nThen enter its code here.")
+## Menus stay in front of the player, but hold still while they're being used.
+func _follow(delta: float) -> void:
+	var menu := _menu()
+	dimmer.update(menu != null, camera.global_position, delta)
+	if menu == null:
+		return
+	var busy := _hovered != null
+	for hand in hands:
+		var at := menu.global_transform.affine_inverse() * hand.tip
+		busy = busy or hand.tracked and absf(at.z) < 0.12 and Vector2(at.x, at.y).length() < 0.5
+	menu.follow(camera.global_transform, delta, busy)
+	if status.visible:
+		_place_status()
 
 
-# ------------------------------------------------------------------ room code
+# ------------------------------------------------------------------ lobby
 
-func _ask_code(text: String) -> void:
-	state = State.ENTER_CODE
-	_typed = ""
-	_show_code()
-	_place_in_front(keypad, 0.75, 0.2)
-	keypad.visible = true
+func _open_lobby(text: String) -> void:
+	state = State.LOBBY
+	lobby.open()
+	lobby.place(camera.global_transform)
 	_set_status(text)
+	_find_rooms()
 	_update_callouts()
 
 
-func _on_key(key: String) -> void:
-	if state != State.ENTER_CODE:
+func _find_rooms() -> void:
+	# Tests bring their own servers, so they never meet one that's really in use.
+	var home := OS.get_environment("WHITESPACE_HOME") if OS.is_debug_build() else ""
+	var relay := Servers.saved()
+	if relay == "":
+		relay = _usual_server()
+	lobby.show_rooms([])
+	_on_trouble("", 0)
+	finder.start(relay, home, home == "")
+
+
+func _usual_server() -> String:
+	var test := OS.get_environment("WHITESPACE_RELAY") if OS.is_debug_build() else ""
+	return test if test != "" else Servers.clean(ProjectSettings.get_setting("whitespace/relay_url", ""))
+
+
+func _on_trouble(kind: String, until: int) -> void:
+	if state != State.LOBBY:
 		return
-	if key == "Del":
-		_typed = _typed.left(-1)
-	elif key != "OK" and _typed.length() < CODE_LENGTH:
-		_typed += key
-	elif key == "OK" and _typed.length() == CODE_LENGTH:
-		_code = _typed
-		state = State.CONNECTING
-		keypad.visible = false
-		_set_status("Joining the room…")
-		link.join(_base, _code)
-	_show_code()
+	match kind:
+		"offline":
+			if finder.internet == "":
+				_set_status("Still looking for the server…\nIs it running on a computer on the same Wi-Fi?")
+			else:
+				_set_status("This headset isn’t online.\nConnect it to Wi-Fi or a phone’s hotspot.")
+		"full-today": _set_status(_full_today(until))
+		"update-app": _set_status("Update WhiteSpace on the headset to play here.")
+		"update-server": _set_status("This server needs updating before this app can use it.")
+		_:
+			if _troubled:
+				_set_status("")
+	_troubled = kind != ""
 
 
-func _show_code() -> void:
-	var shown := _typed.rpad(CODE_LENGTH, "–")
-	code_label.text = shown.left(3) + " " + shown.right(3)
+static func _full_today(until: int) -> String:
+	return "The free server is full for today. It opens again at %s, or play on home Wi-Fi." % clock_time(until, Time.get_time_zone_from_system().bias)
 
 
-func _back_to_code(reason: String) -> void:
-	_close_shapes()
-	game_panel.visible = false
-	_end_round("")
-	_ask_code(reason)
+## A Unix time as "5:00 PM", so many minutes from UTC.
+static func clock_time(unix: int, minutes: int) -> String:
+	var t := Time.get_time_dict_from_unix_time(unix + minutes * 60)
+	return "%d:%02d %s" % [(t.hour + 11) % 12 + 1, t.minute, "AM" if t.hour < 12 else "PM"]
+
+
+func _on_lost() -> void:
+	_drops += 1
+	_set_status("Connection lost. Reconnecting…", 0.0)
+	if _drops % 4 == 3:
+		finder.ask_if_full(link._base, func() -> void:
+			if state == State.DRAWING and _drops > 0:
+				_set_status(_full_today(RoomFinder.reopens()), 0.0))
+
+
+## Uses a typed address only once a WhiteSpace server has answered there.
+func _check_server(text: String) -> void:
+	_checker.cancel_request()
+	_checking = Servers.clean(text)
+	if _checking == "":
+		lobby.show_server_note("That isn’t a web address")
+		return
+	lobby.show_server_note("Checking…")
+	if _checker.request(_checking.replace("wss://", "https://") + "/api/hello") != OK:
+		lobby.show_server_note("Couldn’t reach that server")
+
+
+func _on_server_checked(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, base: String) -> void:
+	var hello: Variant = JSON.parse_string(body.get_string_from_utf8()) if code == 200 else null
+	if result != HTTPRequest.RESULT_SUCCESS:
+		lobby.show_server_note("Couldn’t reach that server")
+	elif code == 429:
+		lobby.show_server_note("That server is full for today")
+	elif not hello is Dictionary or hello.get("app") != "whitespace":
+		lobby.show_server_note("That isn’t a WhiteSpace server")
+	elif int(hello.get("v", 0)) < RelayLink.PROTOCOL:
+		lobby.show_server_note("That server needs updating")
+	else:
+		Servers.save(base)
+		_find_rooms()
+		lobby.show_page("rooms")
+
+
+func _change_scene(scene: String) -> void:
+	scenery.change(scene)
+	_show_room(scenery.current == "room")
+	dimmer.peek()
+	teleporter.room = scenery.room()
+	_mark_place()
+	if state == State.DRAWING:
+		link.send({"t": "scene", "name": scenery.current})
+
+
+## Shows the real room in place of the white space, or puts the white space back.
+func _show_room(on: bool) -> void:
+	ground.visible = not on
+	_env.background_color = Color(0, 0, 0, 0) if on else Tints.ALL[tint].space
+	get_viewport().transparent_bg = on
+	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
+	if xr and xr.is_initialized():
+		xr.environment_blend_mode = XRInterface.XR_ENV_BLEND_MODE_ALPHA_BLEND if on else XRInterface.XR_ENV_BLEND_MODE_OPAQUE
+
+
+func _change_tint(to: String) -> void:
+	if not Tints.ALL.has(to):
+		return
+	tint = to
+	Tints.apply(tint, _env, _floor_material, scenery.material_override)
+	_show_room(scenery.current == "room")
+	dimmer.peek()
+	_mark_place()
+	if state == State.DRAWING:
+		link.send({"t": "tint", "name": tint})
+
+
+func _change_stroke(to: String) -> void:
+	stroke = to
+	_mark_place()
+
+
+func _mark_place() -> void:
+	lobby.mark(scenery.current, tint)
+	pad.mark(scenery.current, tint, stroke)
+	for hand in hands:
+		hand.paint_tip(Tints.ink_of(tint, stroke), Tints.ALL[tint].space)
+
+
+func _join(code: String) -> void:
+	_connecting()
+	finder.join_code(link, code)
+
+
+## Let in to a room by its creator.
+func _enter(base: String, room: String, resume: String) -> void:
+	finder.stop()
+	_connecting()
+	link.rejoin(base, room, resume)
+
+
+func _connecting() -> void:
+	state = State.CONNECTING
+	lobby.visible = false
+	_fresh = true
+	_set_status("Joining the room…")
+
+
+func _on_joining_failed(_why: String, reason: String) -> void:
+	if state == State.LOBBY:
+		lobby.show_page("rooms")
+		_set_status(reason)
+	else:
+		_back_to_lobby(reason)
+
+
+func _leave_room() -> void:
+	_pens_up()
+	grabber.release()
+	link.send({"t": "game", "do": "skip"})  # nobody is left to draw it
+	link.send({"t": "game", "do": "doodle"})
+	_back_to_lobby("You left the room.")
+
+
+func _back_to_lobby(reason: String) -> void:
+	for hand in hands:
+		_pens[hand].id = -1
+	grabber.release()
+	_close_pad()
+	shape.drop()
+	turns.start_over()
+	pad.show_round(false)
+	chimes.reset()
+	canvas.clear()
+	history.forget()
+	way_back.visible = false
+	_drawn_from = Vector3.INF
+	_change_stroke("")
+	_drops = 0
+	link.leave()
+	# Back to the middle, facing the same way as at the start.
+	teleporter.go_to(camera.global_transform, Vector3.ZERO, Vector3.FORWARD)
+	_open_lobby(reason)
 
 
 # ------------------------------------------------------------------ messages
@@ -325,54 +483,51 @@ func _back_to_code(reason: String) -> void:
 func _on_message(m: Dictionary) -> void:
 	match m.get("t"):
 		"joined":
+			_drops = 0
+			if state != State.DRAWING:
+				lobby.visible = false
+				_fresh = true
 			state = State.DRAWING
-			_server_ids.clear()
 			_server_strokes.clear()
 			_last_pose = Transform3D(Basis(), Vector3.INF)
-			_set_status("You're in. Hold a trigger to draw.")
+			_set_status("You’re in")
 			_update_callouts()
 		"snapshot":
-			for s in m.get("strokes", []):
-				_server_ids[int(s.id)] = true
-				_server_strokes.append(s)
+			_server_strokes.append_array(m.get("strokes", []))
+			if int(m.get("part", 0)) == 0:
+				_first_round = m.get("round", {})
 			if int(m.get("part", 0)) == int(m.get("of", 1)) - 1:
 				_agree_on_drawing()
 		"room":
 			if state == State.DRAWING:
-				var n: int = m.get("viewers", []).size()
-				_set_status("Nobody is watching yet" if n == 0 else "%d watching" % n)
+				_people = m.get("viewers", [])
+				pad.show_people(_people)
+				chimes.people(_people)
+		"round": _show_round(m.get("round", {}))
 
 
-## After joining, the headset and the server must hold the same drawing. A headset
-## with nothing drawn takes the server's copy. Otherwise the headset's copy wins,
-## because the player may have kept drawing while the connection was down.
+## After joining, the headset and the server must hold the same drawing. On the first
+## visit the headset takes the server's copy. After a dropped connection its own copy
+## wins, because the player may have kept drawing.
 func _agree_on_drawing() -> void:
-	if canvas.is_empty():
+	link.send({"t": "scene", "name": scenery.current})
+	link.send({"t": "tint", "name": tint})
+	if _fresh:
+		_fresh = false
 		for s in _server_strokes:
 			var id := int(s.id)
-			canvas.begin(id, int(s.get("g", id)))
+			canvas.begin(id, int(s.get("g", id)), str(s.get("c", "")))
 			canvas.add_points(id, PackedInt32Array(s.p))
 			canvas.end(id)
+		if _first_round.get("state", "idle") == "idle":
+			_ask_game("new")  # offer a word straight away
 	else:
-		var mine := canvas.finished()
-		if mine.size() != _server_ids.size() or not mine.all(func(s: Array) -> bool: return _server_ids.has(s[0])):
-			link.send({"t": "clear"})
-			for s in mine:
-				_send_stroke(s[0], s[1], s[2])
-			for hand in hands:
-				var pen: Dictionary = _pens[hand]
-				if pen.id != -1:
-					_pen_up(hand)
-	if _round_left > 0.0:
-		link.send({"t": "round", "state": "on", "secs": ceili(_round_left)})
+		_pens_up()
+		link.send({"t": "clear"})
+		for s in canvas.finished():
+			link.send_stroke(s[0], s[1], s[2], s[3])
 	_server_strokes.clear()
-
-
-func _send_stroke(id: int, group: int, wire: PackedInt32Array) -> void:
-	link.send({"t": "begin", "id": id, "g": group})
-	for i in range(0, wire.size(), 4000):
-		link.send({"t": "pts", "id": id, "p": wire.slice(i, i + 4000)})
-	link.send({"t": "end", "id": id})
+	_show_round(_first_round)
 
 
 func _send_pose(delta: float) -> void:
@@ -381,16 +536,31 @@ func _send_pose(delta: float) -> void:
 		return
 	_pose_t = 1.0 / RelayLink.RATE
 	var g := camera.global_transform
-	# A still head sends nothing.
-	if g.origin.distance_to(_last_pose.origin) < 0.001 and g.basis.z.dot(_last_pose.basis.z) > 0.999995 and g.basis.x.dot(_last_pose.basis.x) > 0.999995:
+	var still := true
+	var holding := []
+	for i in 2:
+		var at := hands[i].aim.global_transform if hands[i].tracked else Transform3D()
+		still = still and at.origin.distance_to(_last_hands[i].origin) < 0.002 and at.basis.z.dot(_last_hands[i].basis.z) > 0.9999
+		holding.append(_seven(at) if hands[i].tracked else null)
+	# A player who keeps still sends nothing.
+	if still and g.origin.distance_to(_last_pose.origin) < 0.001 and g.basis.z.dot(_last_pose.basis.z) > 0.999995 and g.basis.x.dot(_last_pose.basis.x) > 0.999995:
 		return
 	_last_pose = g
+	for i in 2:
+		_last_hands[i] = hands[i].aim.global_transform if hands[i].tracked else Transform3D()
 	var q := g.basis.get_rotation_quaternion()
 	link.send({
 		"t": "pose",
 		"p": [snappedf(g.origin.x, 0.001), snappedf(g.origin.y, 0.001), snappedf(g.origin.z, 0.001)],
 		"q": [snappedf(q.x, 0.0001), snappedf(q.y, 0.0001), snappedf(q.z, 0.0001), snappedf(q.w, 0.0001)],
+		"h": holding,
 	})
+
+
+## A place and a turn as seven numbers.
+static func _seven(at: Transform3D) -> Array:
+	var q := at.basis.get_rotation_quaternion()
+	return [snappedf(at.origin.x, 0.001), snappedf(at.origin.y, 0.001), snappedf(at.origin.z, 0.001), snappedf(q.x, 0.001), snappedf(q.y, 0.001), snappedf(q.z, 0.001), snappedf(q.w, 0.001)]
 
 
 # ------------------------------------------------------------------ drawing
@@ -404,8 +574,8 @@ func _draw_with(hand: Hand, delta: float) -> void:
 		_next_id += 1
 		pen.width = 0.0
 		pen.last = Vector3.INF
-		canvas.begin(pen.id)
-		link.send({"t": "begin", "id": pen.id})
+		canvas.begin(pen.id, pen.id, stroke)
+		link.begin_stroke(pen.id, pen.id, stroke)
 	if not hand.pulled:
 		_pen_up(hand)
 		return
@@ -433,6 +603,8 @@ func _pen_up(hand: Hand) -> void:
 	_send_points(pen)
 	link.send({"t": "end", "id": pen.id})
 	canvas.end(pen.id)
+	history.added(pen.id)
+	_drawn_from = camera.global_position
 	pen.id = -1
 
 
@@ -447,128 +619,176 @@ func _pens_up() -> void:
 		_pen_up(hand)
 
 
+## Ends anything in progress, before the drawing changes another way.
+func _settle() -> void:
+	_pens_up()
+	grabber.release()
+
+
 func _undo() -> void:
+	if shape.hand:
+		shape.drop()
+		_update_callouts()
+	elif state == State.DRAWING:
+		_settle()
+		if not history.undo():
+			_set_status("Nothing to undo")
+
+
+func _redo() -> void:
 	if state == State.DRAWING:
-		_pens_up()
-		if canvas.undo():
-			link.send({"t": "undo"})
+		_settle()
+		if not history.redo():
+			_set_status("Nothing to redo")
 
 
 func _clear() -> void:
-	if state == State.DRAWING:
-		_pens_up()
-		canvas.clear()
-		link.send({"t": "clear"})
+	if shape.hand:
+		_undo()  # the button says Cancel
+	elif state == State.DRAWING:
+		_settle()
+		history.clear()
 
 
-# ------------------------------------------------------------------ clue shapes
-
-func _toggle_shapes(hand: Hand) -> void:
-	if state != State.DRAWING:
-		return
-	if shapes.hand == hand:
-		_close_shapes()
-		return
-	_pens_up()
-	shapes.open(hand)
-	_update_callouts()
+## A new round starts on a clean page. The server cleans its copy itself.
+func _clean_page() -> void:
+	_settle()
+	canvas.clear()
+	history.forget()  # the next artist can't undo into the last drawing
+	_drawn_from = Vector3.INF
+	_set_status("Draw it! No letters or numbers.")
 
 
-func _close_shapes() -> void:
-	shapes.close()
+# ------------------------------------------------------------------ the pad and clue shapes
+
+func _open_pad(hand: Hand) -> void:
+	_settle()
+	shape.drop()
+	turns.close_card()
+	pad.open(hand, camera.global_transform)
+	hand.pulse(0.3, 0.02)
+
+
+func _close_pad() -> void:
+	if pad.hand:
+		pad.close()
+		if state == State.DRAWING:
+			turns.open_card()  # if there's a word waiting
+
+
+func _take_shape(which: String) -> void:
+	var hand := _pressing if _pressing else pad.hand
+	pad.close()
+	shape.take(which, hand, Tints.ink_of(tint, stroke), Tints.ALL[tint].space)
 	_update_callouts()
 
 
 func _place_shape() -> void:
 	var group := _next_id
-	for wire in ClueShapes.wire(ClueShapes.NAMES[shapes.chosen], shapes.placement(camera.global_transform)):
-		canvas.begin(_next_id, group)
+	for wire in ClueShapes.wire(shape.shape, shape.placement(camera.global_transform)):
+		canvas.begin(_next_id, group, stroke)
 		canvas.add_points(_next_id, wire)
 		canvas.end(_next_id)
-		_send_stroke(_next_id, group, wire)
+		link.send_stroke(_next_id, group, wire, stroke)
 		_next_id += 1
-	shapes.hand.pulse(0.6, 0.04)
-	_close_shapes()
+	history.added(group)
+	_drawn_from = camera.global_position
+	shape.hand.pulse(0.6, 0.04)
+	shape.drop()
+	_update_callouts()
 
 
-# ------------------------------------------------------------------ rounds
+# ------------------------------------------------------------------ the game
 
-func _toggle_game_panel() -> void:
-	if state != State.DRAWING:
+func _ask_game(action: String) -> void:
+	if not link.is_open():
+		_set_status("Reconnecting… try again in a moment.")
 		return
-	if game_panel.visible:
-		game_panel.visible = false
+	if action == "start":
+		_clean_page()  # now, so nothing drawn from here on is lost
+	link.send({"t": "game", "do": action})
+
+
+func _show_round(round: Dictionary) -> void:
+	if round.is_empty():
 		return
-	_pens_up()
-	_close_shapes()
-	if _round_left <= 0.0:
-		_word = _words.draw()
-	_show_game_panel()
-	_place_in_front(game_panel, 0.8, 0.15)
-	game_panel.visible = true
+	var before := turns.state
+	turns.show_round(round)
+	pad.show_round(turns.playing())
+	if turns.playing() and before != "on":
+		shape.drop()
+		pad.close()
+	if before == "on" and turns.state == "won":
+		_settle()
+		pad.close()
+		chimes.play("correct")
+		_place_in_front(turns.party, 1.1, -0.05)
+	_update_callouts()
 
 
-func _show_game_panel() -> void:
-	var playing := _round_left > 0.0
-	game_title.text = "%s:  %s" % _word
-	for key in ["start", "another"]:
-		game_buttons[key].visible = not playing
-	for key in ["won", "stop"]:
-		game_buttons[key].visible = playing
+## The card may open by itself, when a round ends.
+func _on_card_opened() -> void:
+	_settle()
+	pad.close()
+	shape.drop()
+	turns.place(camera.global_transform)
 
 
-func _on_game(action: String) -> void:
-	match action:
-		"another":
-			_word = _words.draw()
-			_show_game_panel()
-			return
-		"start":
-			_clear()
-			_round_left = ROUND_SECONDS
-			_shown_seconds = -1
-			word_card.visible = true
-			link.send({"t": "round", "state": "on", "secs": ROUND_SECONDS})
-			_set_status("Draw it! No letters or numbers.")
-		"won":
-			_end_round("won")
-		"stop":
-			_end_round("over")
-	game_panel.visible = false
+## Ink never hides an open panel.
+func _part_ink() -> void:
+	var panel: Node3D = pad if pad.visible else turns if turns.visible else null
+	if panel:
+		canvas.part_for(panel, (Pad.SIZE if panel == pad else Turns.SIZE) / 2.0 + Vector2.ONE * 0.03)
+	elif _parted:
+		canvas.part_for(null)
+	_parted = panel != null
 
 
-func _end_round(result: String) -> void:
-	_round_left = -1.0
-	word_card.visible = false
-	if result != "":
-		link.send({"t": "round", "state": result})
-		_set_status("They got it!" if result == "won" else "Time's up! It was “%s”." % _word[1])
+# ------------------------------------------------------------------ finding the way back
+
+## Offers a way back once the player has wandered off from the drawing.
+func _watch_distance(cam: Transform3D, delta: float) -> void:
+	var spot := canvas.latest_spot()
+	var lost := state == State.DRAWING and spot != Vector3.INF and not turns.visible and not pad.visible and Vector2(spot.x - cam.origin.x, spot.z - cam.origin.z).length() > LOST_DISTANCE
+	if lost and not way_back.visible:
+		way_back.reset()
+	way_back.visible = lost
+	if lost:
+		way_back.follow(cam, delta)
 
 
-func _run_round(delta: float) -> void:
-	if _round_left < 0.0:
+## Returns to the side the drawing was made from, about an arm's length away.
+func _go_back(_value: String) -> void:
+	var spot := canvas.latest_spot()
+	if spot == Vector3.INF:
 		return
-	_round_left -= delta
-	if _round_left <= 0.0:
-		_end_round("over")
-		for hand in hands:
-			hand.pulse(0.9, 0.25)
-		return
-	var seconds := ceili(_round_left)
-	if seconds != _shown_seconds:
-		_shown_seconds = seconds
-		word_card.text = "%s\n%s\n%d:%02d" % [_word[0], _word[1], seconds / 60, seconds % 60]
-		word_card.modulate = Color(0.7, 0.1, 0.08) if seconds <= 10 else Color(0.07, 0.07, 0.07)
+	var from := _drawn_from if _drawn_from != Vector3.INF else camera.global_position
+	var away := Vector3(from.x - spot.x, 0, from.z - spot.z)
+	away = away.normalized() * clampf(away.length(), 0.8, 1.4) if away.length() > 0.05 else Vector3.BACK
+	teleporter.go_to(camera.global_transform, spot + away, spot)
 
 
 # ------------------------------------------------------------------ pointing at panels
 
-## Lets a hand point at buttons. Returns true if it's pointing at one.
+func _press(hand: Hand, button: RayButton) -> void:
+	hand.pulse(0.5, 0.02)
+	_pressing = hand
+	button.pressed.emit(button.value)
+	_pressing = null
+
+
+## Lets a hand point at buttons, or touch them. Returns true if it's at one.
 func _point(hand: Hand) -> bool:
+	if _poke_wait <= 0.0:
+		for b in RayButton.all:
+			if b.poke(hand.last_tip, hand.tip):
+				_poke_wait = 0.35
+				_press(hand, b)
+				return true
 	var pose := hand.aim.global_transform
 	var best: RayButton = null
 	var near := INF
-	for b in _buttons:
+	for b in RayButton.all:
 		var t := b.hit(pose.origin, -pose.basis.z)
 		if t > 0.0 and t < near:
 			near = t
@@ -580,15 +800,15 @@ func _point(hand: Hand) -> bool:
 			_hovered.hover(false)
 		best.hover(true)
 		_hovered = best
-		hand.pulse(0.15, 0.01)
+		if not best.quiet:
+			hand.pulse(0.15, 0.01)
 	laser.visible = true
 	var start := pose * Hand.TIP
 	var end := pose.origin - pose.basis.z * near
 	if start.distance_to(end) > 0.01:
 		laser.global_transform = Transform3D(Basis.looking_at(end - start) * Basis.from_scale(Vector3(1, 1, start.distance_to(end))), (start + end) / 2.0)
-	if hand.just_pulled:
-		hand.pulse(0.5, 0.02)
-		best.pressed.emit(best.value)
+	if hand.just_pulled and not best.quiet and _poke_wait <= 0.0:
+		_press(hand, best)
 	return true
 
 
@@ -596,17 +816,18 @@ func _point(hand: Hand) -> bool:
 
 func _update_callouts() -> void:
 	for hand in hands:
-		var a := "X" if hand.side == "left" else "A"
-		var b := "Y" if hand.side == "left" else "B"
 		var texts := {"trigger": "Select"}
 		if state == State.DRAWING:
-			if shapes.hand == hand:
-				texts = {}  # the menu explains itself
-			else:
-				texts = {
-					"trigger": "Hold to draw", "stick": "Move and turn", "ax": a + "  Clue shapes",
-					"by": b + "  Undo (hold: clear)", "menu": "Secret word",
-				}
+			var right := hand.side == "right"
+			texts = {
+				"trigger": "Hold to draw", "stick": "Move and turn", "grip": "Hold for the pad,\nor to move a line",
+				"ax": "A  Redo" if right else "X  Redo", "by": "%s  Undo (hold: clear)" % ("B" if right else "Y"),
+			}
+			if shape.hand == hand:
+				texts = {"trigger": "Place it", "by": "%s  Cancel" % ("B" if right else "Y")}
+			elif grabber.is_touching(hand):
+				texts.trigger = ""  # the X is there
+				texts.grip = "Hold to move it"
 		hand.set_callouts(texts)
 
 
@@ -617,45 +838,74 @@ func _on_moved(by: Transform3D) -> void:
 	origin.global_transform = by * origin.global_transform
 	for hand in hands:
 		hand.jump(by)
-	_place_in_front(status, 1.6, -0.55)
-	if keypad.visible:
-		_place_in_front(keypad, 0.75, 0.2)
-	if game_panel.visible:
-		_place_in_front(game_panel, 0.8, 0.15)
+	if _menu():
+		_menu().place(camera.global_transform)
+	_place_status()
+	if turns.party.visible:
+		_place_in_front(turns.party, 1.1, -0.05)
 
 
 func _process(delta: float) -> void:
 	_watch_speed(delta)
-	if state == State.DISCOVERING:
-		_discover(delta)
 
-	var drawing := state == State.DRAWING
+	if _status_left > 0.0:
+		_status_left -= delta
+		status.visible = _status_left > 0.0
+	_poke_wait -= delta
+
 	var cam := camera.global_transform
+	_follow(delta)
 	laser.visible = false
 	var pointing := false
 	for hand in hands:
 		hand.update(delta)
-		teleporter.update(hand, camera.global_transform, drawing and shapes.hand != hand and _pens[hand].id == -1)
+		var drawing := state == State.DRAWING  # a press may change it halfway through
+		var carrying := shape.hand == hand
+		teleporter.update(hand, camera.global_transform, drawing and _pens[hand].id == -1 and not pad.visible)
+		var holding := grabber.is_holding(hand)
 		var busy := false
-		if hand.tracked and _pens[hand].id == -1 and _point(hand):
+		if pad.hand == hand and not (hand.tracked and hand.gripped):
+			_close_pad()
+		if hand.tracked and _pens[hand].id == -1 and not holding and _point(hand):
 			pointing = true
 			busy = true
-		elif drawing and shapes.hand == hand:
+		elif not drawing or holding or pad.visible:
+			pass
+		elif carrying:
 			if hand.just_pulled:
 				_place_shape()
-		elif drawing:
+		elif hand.just_pulled and grabber.on_badge(hand):
+			grabber.delete(hand)
+			busy = true
+		else:
 			_draw_with(hand, delta)
 			busy = _pens[hand].id != -1
-		hand.show_nib(drawing and hand.tracked and not busy and shapes.hand != hand, 0.5)
-		hand.update_callouts(cam, busy, delta)
+		drawing = state == State.DRAWING
+		grabber.update(hand, drawing and not busy and not carrying and not pad.visible, cam.origin, delta)
+		if drawing and hand.just_gripped and not pad.visible and not grabber.is_touching(hand) and _pens[hand].id == -1:
+			_open_pad(hand)
+		var touching := grabber.is_touching(hand)
+		if touching != _touching.get(hand, false):
+			_touching[hand] = touching
+			_update_callouts()
+		if _pens[hand].id != -1:
+			hand.show_tip("ball", _pens[hand].width)
+		else:
+			hand.show_tip("" if shape.hand == hand or grabber.is_holding(hand) else "arrow")
+		hand.update_callouts(_pens[hand].id == -1 and not grabber.is_holding(hand) and not pad.visible, delta)
 	if _hovered and not pointing:
 		_hovered.hover(false)
 		_hovered = null
-	shapes.update(camera.global_transform)
-	_run_round(delta)
+	shape.update(camera.global_transform)
+	turns.tick(delta, camera.global_transform)
+	if turns.playing():
+		pad.show_clock(turns.clock_text())
+	_part_ink()
+	_watch_distance(camera.global_transform, delta)
 
-	if drawing and link.is_open():
+	if state == State.DRAWING and link.is_open():
 		_send_pose(delta)
 		if link.sending_soon():
 			for hand in hands:
 				_send_points(_pens[hand])
+			grabber.send()
