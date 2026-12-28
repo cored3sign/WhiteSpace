@@ -17,6 +17,7 @@ trap 'kill $playing 2>/dev/null || true' EXIT
 out=$(run res://tests/unit.gd || true); echo "$out"
 case "$out" in *FAIL*|*ERROR*|"") exit 1;; esac
 node --test web/parity.test.js | grep -E '^(✔|✖|not ok|ok)'
+node quest/tests/ways.mjs "$GODOT"
 status=0; wait $playing || status=$?
 cat "$PARITY_FILE.play"
 exit $status

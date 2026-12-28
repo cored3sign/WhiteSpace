@@ -353,6 +353,7 @@ func _find_rooms() -> void:
 	var relay := Servers.saved()
 	if relay == "":
 		relay = _usual_server()
+	lobby.has_server = relay != ""
 	lobby.show_rooms([])
 	_on_trouble("", 0)
 	finder.start(relay, home, home == "")
@@ -369,7 +370,7 @@ func _on_trouble(kind: String, until: int) -> void:
 	match kind:
 		"offline":
 			if finder.internet == "":
-				_set_status("Still looking for the server…\nIs it running on a computer on the same Wi-Fi?")
+				_set_status("No server found yet. Choose “Use another server” and type its address.")
 			else:
 				_set_status("This headset isn’t online.\nConnect it to Wi-Fi or a phone’s hotspot.")
 		"full-today": _set_status(_full_today(until))

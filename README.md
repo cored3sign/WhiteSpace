@@ -5,17 +5,17 @@
   </picture>
 </p>
 <p align="center"><strong>Draw in the air. Guess out loud.</strong><br>A party game for one Meta Quest and a room full of phones.</p>
-<p align="center"><a href="https://cored3sign.github.io/WhiteSpace/">Project page</a> · <a href="#getting-started">Getting started</a> · <a href="#how-it-works">How it works</a></p>
+<p align="center"><a href="https://github.com/cored3sign/WhiteSpace/releases/latest">Download</a> · <a href="https://cored3sign.github.io/WhiteSpace/">Project page</a> · <a href="#getting-started">Getting started</a> · <a href="#how-it-works">How it works</a></p>
 <p align="center"><img src="docs/img/sailboat.gif" alt="A sailboat drawn in 3D, turning" width="720"></p>
 
 One person puts on the headset, gets a secret word and draws it in 3D. Everyone else scans a QR code, watches on their phone through the artist's eyes, and shouts out guesses. Phones need no app and no account.
 
-**Status:** in development. There is no ready-made headset app to download yet, so you build it yourself for now and sideload it. There's no shared server either: you play on home Wi-Fi or run your own for free. Version 0.5.0 adds play over the internet with your own free server, stroke colors, a pointer on each controller, and menus that stay in front of you.
+**Status:** in development. You [download the headset app](https://github.com/cored3sign/WhiteSpace/releases/latest) and [sideload it](#install-the-headset-app), because it isn't in the Meta store. There's no shared server: you play on home Wi-Fi or run your own for free. The current version is 0.5.1. It plays over the internet with your own free server, has five versions of each scene with background sound, and lets you doodle on your own while you wait for a room.
 
 | | |
 |---|---|
 | ![The first menu: rooms nearby, scenes and colors, with the scene dimmed behind it](docs/img/lobby.png) | ![One drawing in several stroke colors, on white and at night](docs/img/strokes.png) |
-| ![A round in progress, with the secret word and clock above the drawing](docs/img/round.png) | ![The pad: who's watching, the clock, game buttons and six clue shapes](docs/img/menu.png) |
+| ![A round in progress, with the secret word and clock above the drawing](docs/img/round.png) | ![The pad: who's watching, the clock, a sound button, game buttons and six clue shapes](docs/img/menu.png) |
 
 <sub>Pictures were taken from the app running on a computer, with stand-in controllers. On a Quest you see your own controllers.</sub>
 
@@ -26,7 +26,7 @@ Both controllers do the same things, so you can play with either hand. Each butt
 | Control | What it does |
 |---|---|
 | Trigger | Hold to draw. Squeeze harder for a thicker line |
-| Grip | Hold to open the pad: new clue, scene, space and stroke colors, clue shapes, leave |
+| Grip | Hold to open the pad: new clue, scene, space and stroke colors, sound, clue shapes, leave |
 | Grip on a line | Touch a line so it turns blue, then hold to move it |
 | Trigger on the X | Delete the line you’re touching. The X lights up when your pointer is on it |
 | Stick forward, then let go | Jump to where you're aiming |
@@ -40,7 +40,7 @@ On a phone or tablet, tap a small picture to switch between the artist's eyes, a
 
 ## Getting started
 
-Everyone needs the headset app; [build and install it](#build-and-install-the-headset-app) first. Then choose how to play:
+First [install the headset app](#install-the-headset-app). Only the headset needs it; phones use their browser. Then choose how to play:
 
 | | Good for | What you need |
 |---|---|---|
@@ -50,9 +50,20 @@ Everyone needs the headset app; [build and install it](#build-and-install-the-he
 
 The headset looks in both places by itself, on your Wi-Fi and on the internet, so there's nothing to switch.
 
+### Install the headset app
+
+You need a Quest 2 or 3, a computer and a USB cable.
+
+1. Turn on Developer Mode for the headset. [Meta explains how](https://developers.meta.com/vr/documentation/native/android/mobile-device-setup/). It's free, but needs a developer account.
+2. Download the `.apk` file from the [latest release](https://github.com/cored3sign/WhiteSpace/releases/latest).
+3. Connect the headset with the cable, put it on, and allow USB debugging.
+4. Install the file with [Meta VR Developer Hub](https://developers.meta.com/vr/documentation/unity/ts-mqdh/), or with Android's `adb` tool: `adb install -r WhiteSpace-0.5.1.apk`
+
+It appears under **Library → Unknown Sources**. To update, install the newer file the same way; your settings stay. If you built the app yourself before, uninstall that copy first, because it's signed with a different key.
+
 ### Play on home Wi-Fi
 
-You need [Node](https://nodejs.org) 22.19 or later on the computer.
+You need [Node](https://nodejs.org) 22.19 or later on the computer, and a copy of this repository. In its folder, run:
 
 ```sh
 npm install --omit=dev
@@ -63,7 +74,7 @@ Then [start a game](#start-a-game). If your router stops the headset from findin
 
 ### Play anywhere
 
-The headset and the phones only need internet, and they don't have to share a network. A phone's hotspot is enough. On an iPhone, leave Wi-Fi on while you share the hotspot, because the headset connects over it. First [set up your own server](#set-up-your-own-server), or use the address of a friend's.
+The headset and the phones only need internet, and they don't have to share a network. A phone's hotspot is enough. On an iPhone, leave Wi-Fi on while you share the hotspot, because the headset connects over it. First [set up your own server](#set-up-your-own-server), or use the address of a friend's. Then [type that address into WhiteSpace](#tell-the-headset) on the headset, once. Without it, the headset only looks on your Wi-Fi.
 
 ### Start a game
 
@@ -71,7 +82,7 @@ The headset and the phones only need internet, and they don't have to share a ne
 2. Friends scan the QR code.
 3. On the headset, open WhiteSpace from **Library → Unknown Sources** and choose your room. A number appears. If the phone that created the room shows the same number, tap **Let them in**.
 
-The headset lists rooms created on its own network. If the phone uses mobile data, choose **Enter a code instead** and type the room's 6-digit code.
+The headset lists rooms created on its own network. If you play over the internet and yours isn't there, first check that the headset [has your server's address](#tell-the-headset). If it has, choose **Enter a code instead** and type the room's 6-digit code. You need the code when the phone and the headset are on different networks, and sometimes on a hotspot.
 
 No room yet? Choose **Just doodle** to draw on your own. A sign appears when a room opens.
 
@@ -92,9 +103,9 @@ You need a GitHub account and about 10 minutes. The free plan is enough for a gr
 - Keep the name `whitespace`, or pick your own. If asked, choose a workers.dev name. It becomes part of your address, so don't use anything private. To change it, open **Compute → Workers & Pages** in the dashboard and press the pencil next to **Subdomain**. Do it before you share the address.
 - When it finishes, open the address it shows, such as `whitespace.example.workers.dev`. You should see the WhiteSpace page.
 
-**3. Tell the headset**
+<a id="tell-the-headset"></a>**3. Tell the headset**
 
-In WhiteSpace, choose **Use another server**, type the address and press **Check**. The headset remembers it. To stop using it, open the same page and choose **Use the usual server**.
+In WhiteSpace on the headset, choose **Use another server**, type the address and press **Check**. Every headset needs this once, and then remembers it. Opening the address in the headset's browser isn't enough. To stop using it, open the same page and choose **Use the usual server**.
 
 **4. Play**
 
@@ -131,12 +142,15 @@ If you build the headset app yourself, you can also put the address in `whitespa
 | The new address doesn't open | Give it a few minutes. A new workers.dev name takes a while to work everywhere |
 | **Couldn't reach that server** | Check the spelling, and that the headset is online. Only the name is needed, without `https://` |
 | **This server needs updating** | Update the server, as above |
-| **Update WhiteSpace on the headset** | Install the newest headset app |
-| Your room isn't in the headset's list | Choose **Enter a code instead** |
+| **Update WhiteSpace on the headset** | Install the [newest headset app](https://github.com/cored3sign/WhiteSpace/releases/latest) |
+| The headset says **No server found yet** | Choose **Use another server** and type your server's address |
+| Your room isn't in the headset's list | Check that the headset has your server's address, under **Use another server**. If it has, choose **Enter a code instead** and type the 6-digit code from the phone |
 
 ## Build it yourself
 
 ### Build and install the headset app
+
+You only need this to change the app. Otherwise, [download it](#install-the-headset-app).
 
 You need Godot 4.3 with its Android export templates, JDK 17, and the Android SDK (build tools 34, platform 34). Turn on Developer Mode on the headset.
 

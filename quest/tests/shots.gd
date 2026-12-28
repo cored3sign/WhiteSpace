@@ -299,6 +299,11 @@ func shoot_lobby() -> void:
 	game.lobby.show_rooms([], "whitespace.example.workers.dev")
 	game._set_status(game._full_today(RoomFinder.reopens()))
 	await snap("lobby-empty.png")
+	game.lobby.has_server = false
+	game.lobby.show_rooms([])
+	game.finder.internet = ""
+	game._on_trouble("offline", 0)
+	await snap("lobby-no-server.png")
 	game.status.visible = false
 	game.lobby.show_page("server")
 	game.lobby.address = "whitespace.example.workers.dev"

@@ -1,6 +1,6 @@
 {
   "name": "whitespace",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Social VR drawing game: one Quest player draws in 3D, phones watch from their point of view.",
   "license": "MIT",

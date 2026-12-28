@@ -20,6 +20,7 @@ const LONGEST_ADDRESS := 80
 const SERVER_PAGE := "Server address"
 
 var typed := ""
+var has_server := false  # one on the internet, not only on this Wi-Fi
 var address := ""
 
 var _speaker := SpeakerButton.new()
@@ -188,7 +189,10 @@ func show_page(page: String) -> void:
 func show_rooms(rooms: Array, site := "") -> void:
 	_listed = rooms.slice(0, MOST_ROOMS)
 	_empty.visible = rooms.is_empty()
-	_empty.text = "Looking for rooms…" if site == "" else "On a phone, open\n%s\nand create a room." % site
+	if site != "":
+		_empty.text = "On a phone, open\n%s\nand create a room.\nNot listed? Enter its code." % site
+	else:
+		_empty.text = "Looking for rooms…" if has_server else "Looking on this Wi-Fi…\nPlaying online? Choose\n“Use another server”."
 	_empty.font_size = clampi(1230 / maxi(site.length(), 1), 20, 44)
 	for i in MOST_ROOMS:
 		_rooms[i].visible = i < _listed.size()

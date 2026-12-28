@@ -20,9 +20,11 @@ const REFUSED := 4000  # the server explained why; don't retry
 
 var active := false
 var ask_after := 20.0  # seconds of silence before asking whether the server is still there
+var family := 0  # 4 or 6 to connect only over IPv4 or IPv6
 var patience := 8.0  # seconds to wait for it to connect or answer
 
 var _socket: WebSocketPeer
+var _tunnel: Tunnel  # if `family` is set
 var _base := ""
 var _room := ""  # the code, and after joining the room's own id
 var _looking := false  # not in a room yet: asking which ones are nearby
@@ -76,8 +78,13 @@ func leave() -> void:
 	_fails = 0
 	_outbox.clear()
 	if _socket:
-		_socket.close()
-		_closing.append(_socket)  # _process sees it through
+		if _tunnel:
+			_socket.close(-1)
+			_tunnel.close()
+			_tunnel = null
+		else:
+			_socket.close()
+			_closing.append(_socket)  # _process sees it through
 		_socket = null
 
 
@@ -93,6 +100,11 @@ func begin_stroke(id: int, group: int, color: String) -> void:
 	if color != "":
 		m.c = color
 	send(m)
+
+
+## 4 or 6: what the open connection uses. 0 if there isn't one.
+func family_in_use() -> int:
+	return 0 if not is_open() else 6 if _socket.get_connected_host().contains(":") else 4
 
 
 func is_open() -> bool:
@@ -118,7 +130,16 @@ func _open() -> void:
 	_socket.inbound_buffer_size = 4 * 1024 * 1024
 	_socket.outbound_buffer_size = 1024 * 1024
 	_socket.max_queued_packets = 4096
-	var url := "%s/ws?v=%d&role=" % [_base, PROTOCOL]
+	var base := _base
+	if family:
+		if _tunnel:
+			_tunnel.close()
+		_tunnel = Tunnel.new()
+		base = _tunnel.open(_base, family)
+		if base == "":
+			_try_later()
+			return
+	var url := "%s/ws?v=%d&role=" % [base, PROTOCOL]
 	url += "nearby" if _looking else "quest&room=%s&resume=%s" % [_room, _resume]
 	if _socket.connect_to_url(url) != OK:
 		_try_later()
@@ -142,6 +163,8 @@ func _process(delta: float) -> void:
 		if _retry_t < 0.0:
 			_open()
 		return
+	if _tunnel:
+		_tunnel.poll()
 	_socket.poll()
 	_quiet += delta
 	match _socket.get_ready_state():

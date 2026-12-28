@@ -2,6 +2,10 @@ class_name RoomFinder
 extends Node
 ## Looks for rooms in two places at once: the server on the internet, and one on the
 ## same Wi-Fi. Each has its own connection, so either can be missing.
+##
+## The server on the internet lists the rooms created at the headset's own internet
+## address. Many networks, and phone hotspots above all, have two: IPv4 and IPv6. The
+## phone may use one and the headset the other, so the headset asks over both.
 
 signal rooms(list: Array)  # [{ id, name, base }], the ones on this Wi-Fi first
 signal knocking(number: int)
@@ -15,6 +19,7 @@ const DISCOVERY_PORT := 8788
 const DISCOVER_MSG := "WHITESPACE_DISCOVER"
 const HERE_MSG := "WHITESPACE_HERE"
 const OFFLINE_AFTER := 6.0
+const OTHER_WAY_TRIES := 3  # many networks have only one kind of address
 const CHECK_AGAIN := 60.0  # seconds, when a server has said it's full or outdated
 const KNEW_THE_CODE := ["taken", "full-room", "ended"]  # no use asking the other server
 const LEAST_USEFUL := ["unreachable", "no-room", "ended"]  # the later, the better to show
@@ -23,7 +28,7 @@ var internet := ""  # the server's address, or "" to look only on this Wi-Fi
 var trouble_kind := ""
 
 
-## One of the two places.
+## A place to look.
 class Place:
 	var link := RelayLink.new()
 	var base := ""
@@ -36,6 +41,7 @@ class Place:
 
 var _home := Place.new()
 var _net := Place.new()
+var _other_way := Place.new()  # the same server as _net, over the other kind of address
 var _fixed_home := ""  # tests bring their own server, so they never meet a real one
 var _searching := false
 var _running := false
@@ -53,7 +59,7 @@ var _failure := []  # the most useful [why, reason] so far
 
 
 func _ready() -> void:
-	for place: Place in [_home, _net]:
+	for place: Place in [_home, _net, _other_way]:
 		add_child(place.link)
 		place.link.received.connect(_on_message.bind(place))
 		place.link.lost.connect(_on_lost.bind(place))
@@ -102,7 +108,7 @@ func stop() -> void:
 	_probe.cancel_request()
 	_limit.cancel_request()
 	_knocked = null
-	for place: Place in [_home, _net]:
+	for place: Place in [_home, _net, _other_way]:
 		place.link.leave()
 		place.answered = false
 		place.rooms = []
@@ -118,7 +124,7 @@ func is_running() -> bool:
 
 ## The rooms found so far, the ones on this Wi-Fi first.
 func found() -> Array:
-	return _home.rooms + _net.rooms
+	return _home.rooms + _net.rooms + _other_way.rooms
 
 
 ## The address to open on a phone, or "" if no server has answered.
@@ -127,7 +133,7 @@ func address() -> String:
 
 
 func knock(id: String) -> void:
-	for place: Place in [_home, _net]:
+	for place: Place in [_home, _net, _other_way]:
 		if place.rooms.any(func(r: Dictionary) -> bool: return r.id == id):
 			_knocked = place
 			place.link.knock(id)
@@ -152,7 +158,7 @@ func join_code(link: RelayLink, code: String) -> void:
 		_tries.append(internet)
 	stop()
 	if _tries.is_empty():
-		joining_failed.emit("unreachable", "There’s no server to ask yet.\nIs it running on a computer on the same Wi-Fi?")
+		joining_failed.emit("unreachable", "There’s no server to ask yet.\nChoose “Use another server” and type its address.")
 	else:
 		link.join(_tries.pop_front(), code)
 
@@ -192,6 +198,22 @@ func _look(place: Place, base: String) -> void:
 	place.link.look_nearby(base)
 
 
+## Starts once _net has answered, which shows what kind of address it uses.
+func _look_other_way() -> void:
+	var family := _net.link.family_in_use()
+	if family == 0 or Servers.readable(_net.base).get_slice(":", 0).is_valid_ip_address():
+		return
+	_other_way.link.family = 4 if family == 6 else 6
+	_other_way.fails = 0
+	_look(_other_way, _net.base)
+
+
+func _stop_other_way() -> void:
+	_other_way.link.leave()
+	_other_way.again = -1.0
+	_gone(_other_way)
+
+
 func _found(base: String) -> void:
 	_searching = false
 	_udp.close()
@@ -201,7 +223,7 @@ func _found(base: String) -> void:
 func _process(delta: float) -> void:
 	if not _running:
 		return
-	for place: Place in [_home, _net]:
+	for place: Place in [_home, _net, _other_way]:
 		if place.again >= 0.0:
 			place.again -= delta
 			if place.again < 0.0:
@@ -234,12 +256,15 @@ func _search(delta: float) -> void:
 func _on_message(m: Dictionary, place: Place) -> void:
 	match m.get("t"):
 		"nearby":
+			var first := not place.answered
 			place.answered = true
 			place.problem = ""
 			place.fails = 0
 			place.rooms = m.get("rooms", []).map(func(r: Dictionary) -> Dictionary:
 				return {"id": str(r.get("id")), "name": str(r.get("name")), "base": place.base})
 			_list()
+			if place == _net and first:
+				_look_other_way()
 		"knocking":
 			if place == _knocked:
 				knocking.emit(int(m.get("number", 0)))
@@ -252,6 +277,12 @@ func _on_message(m: Dictionary, place: Place) -> void:
 func _on_lost(place: Place) -> void:
 	place.fails += 1
 	_gone(place)
+	if place == _other_way:
+		if place.fails >= OTHER_WAY_TRIES:
+			place.link.leave()
+		return
+	if place == _net:
+		_stop_other_way()  # the next connection may use either kind
 	if place == _net and place.fails % 4 == 2:
 		ask_if_full(place.base, func() -> void: _on_refused("full-today", "", place))
 	elif place == _home and place.fails == 2 and _fixed_home == "":
@@ -267,6 +298,8 @@ func _on_refused(why: String, _reason: String, place: Place) -> void:
 	place.problem = why if why in ["full-today", "update-app", "update-server"] else ""
 	place.again = CHECK_AGAIN
 	_gone(place)
+	if place == _net:
+		_stop_other_way()
 
 
 func _gone(place: Place) -> void:
@@ -285,7 +318,7 @@ func _list() -> void:
 ## Says what's wrong, but only if it's in the player's way.
 func _weigh() -> void:
 	var kind := ""
-	if _home.rooms.is_empty() and _net.rooms.is_empty():
+	if found().is_empty():
 		var problems := [_home.problem, _net.problem]
 		if "update-app" in problems:
 			kind = "update-app"
