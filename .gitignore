@@ -19,3 +19,6 @@ quest/addons/godotopenxrvendors/
 relay/public/
 .wrangler/
 .dev.vars
+
+# Personal working notes
+design/

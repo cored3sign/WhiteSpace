@@ -1,12 +1,12 @@
 # WhiteSpace: Agent Instructions
 
 ## What it is
-A party game for Meta Quest 2 and 3. One player gets a secret word and draws it in 3D with Touch controllers. Friends watch on their phones, from the artist's smoothed point of view, and guess out loud. The prototype worked end to end on a Quest 2 (2026-12-22). Stage: **launch build**. 0.3.0 was played on a Quest 2 (2026-12-23) and led to 0.4.0: the pad, one-handed play, server-run rounds, typed guesses, views, colors and past games (design/2026-12-23-playtest-0.4.md). 0.4.0 was played on a Quest 2 the same day and went well. 0.5.0 (design/2026-12-23-design-0.5.md) is built and being tested: Cloudflare as the main connection on its own free account, home Wi-Fi as backup, stroke colors, pointer tips, menus that follow. Then a SideQuest beta and the Meta Horizon Store. Voice, headset-run rooms and drawing from a phone come later. Free, MIT, published as Cored3sign.
+A party game for Meta Quest 2 and 3. One player gets a secret word and draws it in 3D with Touch controllers. Friends watch on their phones, from the artist's smoothed point of view, and guess out loud. There is no shared public server: everyone plays on home Wi-Fi, or on their own free Cloudflare server. Free, MIT, published as Cored3sign.
 
 ## Stack
 - **Quest app:** Godot 4.3, Compatibility renderer (fastest on Quest 2), OpenXR + Godot OpenXR Vendors plugin 3.1.2.
 - **Local server:** Node 22.19+ with `ws` and `qrcode`, for home Wi-Fi and development.
-- **Public relay:** Cloudflare Worker with hibernating WebSockets. One Durable Object per room, one per network for headsets looking for a room (the porch), and one directory for codes and limits. Free plan, on WhiteSpace's own account. Its config is `wrangler.jsonc` at the root, because the deploy button needs everything in one folder. Logs stay off: they could hold room codes.
+- **Public relay:** Cloudflare Worker with hibernating WebSockets. One Durable Object per room, one per network for headsets looking for a room (the porch), and one directory for codes and limits. Free plan, on the account of whoever runs it. Its config is `wrangler.jsonc` at the root, because the deploy button needs everything in one folder. Logs stay off: they could hold room codes.
 - **Phone viewer:** plain JS + three.js. No build step locally; `relay/build.mjs` bundles it for the relay.
 - **Streaming:** pen points and head pose over WebSocket, not video.
 - **Data:** nicknames only. Rooms are deleted about 2 hours after everyone leaves.
@@ -16,7 +16,7 @@ A party game for Meta Quest 2 and 3. One player gets a secret word and draws it 
 - `relay/`: the Worker (`src/`: `app.js` routes, `room-object.js`, `porch.js`, `directory.js`, `refuse.js`), its build and its tests. `restart.test.mjs` restarts it in the middle of a round.
 - `web/`: `home` (create a room; the background is a drawable white space) and `viewer` (a room, for guests and its creator). `stage.js` is their shared 3D scene, `ink.js` is the line algorithm, `ink-batches.js` packs lines into few draw calls, `flat.js` draws without WebGL, `shots.js` and `views.js` are the three views and zoom, `tints.js` the colors, `people.js` the faces, `past-games.js` the last 10 games, `limit.js` the daily limit, `alive.js` notices dead connections.
 - `quest/scripts/`: `main.gd` (flow), `headset_lobby.gd` (code and scene), `room_sign.gd` (says a room is open, while doodling alone), `turns.gd` (word card, clock, Correct!), `pad.gd` (the grip menu), `drawing_history.gd` (undo and redo), `grabber.gd` (moving and deleting strokes), `tints.gd`, `chimes.gd` (sounds for people and buttons), `ambience.gd` (each scene's background sound), `speaker_button.gd` (all sound on or off, kept on the headset), `scenery.gd`, `floater.gd`, `button_finder.gd` (callout positions, from the controller model), `ink_tube.gd` and `stroke_canvas.gd` (lines), `hand.gd` (controllers, callouts), `teleporter.gd`, `shape_in_hand.gd`, `clue_shapes.gd`, `ray_button.gd`, `relay_link.gd` (one connection), `room_finder.gd` (looks on this Wi-Fi and on the internet at once), `servers.gd` (a typed server address), `dimmer.gd` (the scene behind menus).
-- `quest/tests/`: headless tests, and `shots.gd` for the pictures. `docs/`: the GitHub Pages site; `start.html` and the README's "Getting started" say the same. `tools/make-logo.py`: the logo. `tools/make-scenes.mjs`: the scenes, five versions of each, written to both `web/scenes` and `quest/scenes`. It holds the file format; the models are in `tools/scenes/` (`shapes.mjs`, `outdoors.mjs`, `indoors.mjs`). `tools/make-sounds.mjs`: the sounds. `tools/make-ambience.mjs`: turns recordings into looping background sounds (needs ffmpeg). The recordings are from Pixabay and must not be committed; `quest/sounds/CREDITS.md` lists them. `design/`: design notes.
+- `quest/tests/`: headless tests, and `shots.gd` for the pictures. `docs/`: the GitHub Pages site; `start.html` and the README's "Getting started" say the same. `tools/make-logo.py`: the logo. `tools/make-scenes.mjs`: the scenes, five versions of each, written to both `web/scenes` and `quest/scenes`. It holds the file format; the models are in `tools/scenes/` (`shapes.mjs`, `outdoors.mjs`, `indoors.mjs`). `tools/make-sounds.mjs`: the sounds. `tools/make-ambience.mjs`: turns recordings into looping background sounds (needs ffmpeg). The recordings are from Pixabay and must not be committed; `quest/sounds/CREDITS.md` lists them.
 
 ## Keep in step
 - Scene names: `SCENES` in `server/rooms.js` and `NAMES` in `quest/scripts/scenery.gd`. Scene shading: `web/stage.js` and `quest/shaders/scenery.gdshader` and `scenery_shadow.gdshader`. The number of versions: `LOOKS` in `server/rooms.js` and `quest/scripts/scenery.gd`.
@@ -67,11 +67,10 @@ Both controllers do the same, so one hand is enough.
 - Discovery: Quest broadcasts `WHITESPACE_DISCOVER` to UDP 8788; the server replies `WHITESPACE_HERE <port>`.
 
 ## Environments
-| Stage | Platform | URL | How to deploy |
+| Where | Platform | URL | How to deploy |
 |---|---|---|---|
-| Prototype | Local computer + sideloaded APK | http://<lan-ip>:8787 | `npm start`; `adb install -r build/WhiteSpace.apk` |
-| Shared | Cloudflare Worker + GitHub Releases and SideQuest (planned) | — | `npm run deploy`, signed in to WhiteSpace's own account |
-| Launch | The same relay + Meta Horizon Store (planned) | — | — |
+| Home Wi-Fi | A computer + the sideloaded APK | http://<lan-ip>:8787 | `npm start`; `adb install -r build/WhiteSpace.apk` |
+| Internet | A Cloudflare Worker on your own account | https://<name>.<subdomain>.workers.dev | `npm run deploy`, or the button in the README |
 | Project page | GitHub Pages, from `docs/` on `main` | https://cored3sign.github.io/WhiteSpace/ | push to `main` |
 
 ## Commands
@@ -86,8 +85,7 @@ Both controllers do the same, so one hand is enough.
 - install: `adb install -r build/WhiteSpace.apk`
 
 ## Rules
-- Never commit secrets; read them from the environment. There are none at the prototype stage.
+- Never commit secrets; read them from the environment. The project needs none today.
 - Ask before any action that spends money, changes DNS, or emails or charges real users.
-- Payments stay in test mode until the Launch checklist is signed off.
-- Never put our server address, an account ID or an email in the repository. The address is added when a release is built. Examples use `whitespace.example.workers.dev`.
+- Never put a real server address, an account ID, an email or a personal name in the repository. `whitespace/relay_url` stays empty in it, and in any APK that is shared. Design notes stay on your own computer, in `design/`, which git ignores. Examples use `whitespace.example.workers.dev`.
 - Never commit signing keystores (`*.keystore`, `*.jks`).

@@ -10,7 +10,7 @@
 
 One person puts on the headset, gets a secret word and draws it in 3D. Everyone else scans a QR code, watches on their phone through the artist's eyes, and shouts out guesses. Phones need no app and no account.
 
-**Status:** in development. There is no ready-made headset app to download yet, so you build it yourself for now. A SideQuest beta and a Meta Horizon Store release are planned. Version 0.5.0 adds play over the internet with your own free server, stroke colors, a pointer on each controller, and menus that stay in front of you.
+**Status:** in development. There is no ready-made headset app to download yet, so you build it yourself for now and sideload it. There's no shared server either: you play on home Wi-Fi or run your own for free. Version 0.5.0 adds play over the internet with your own free server, stroke colors, a pointer on each controller, and menus that stay in front of you.
 
 | | |
 |---|---|
@@ -45,8 +45,8 @@ Everyone needs the headset app; [build and install it](#build-and-install-the-he
 | | Good for | What you need |
 |---|---|---|
 | **[On home Wi-Fi](#play-on-home-wi-fi)** | Playing at home, also without internet | A computer that stays on while you play |
-| **[Anywhere](#play-anywhere)** | A friend's house, or a phone's hotspot | A server on the internet |
-| **[Your own server](#set-up-your-own-server)** | Playing anywhere today | A free Cloudflare account and about 10 minutes |
+| **[Anywhere](#play-anywhere)** | A friend's house, or a phone's hotspot | [Your own server](#set-up-your-own-server) on the internet, or a friend's |
+| **[Your own server](#set-up-your-own-server)** | Hosting your own games | A free Cloudflare account and about 10 minutes |
 
 The headset looks in both places by itself, on your Wi-Fi and on the internet, so there's nothing to switch.
 
@@ -63,7 +63,7 @@ Then [start a game](#start-a-game). If your router stops the headset from findin
 
 ### Play anywhere
 
-The headset and the phones only need internet, and they don't have to share a network. A phone's hotspot is enough. On an iPhone, leave Wi-Fi on while you share the hotspot, because the headset connects over it. A public server is planned for the beta. Until it opens, set up your own.
+The headset and the phones only need internet, and they don't have to share a network. A phone's hotspot is enough. On an iPhone, leave Wi-Fi on while you share the hotspot, because the headset connects over it. First [set up your own server](#set-up-your-own-server), or use the address of a friend's.
 
 ### Start a game
 
@@ -94,7 +94,7 @@ You need a GitHub account and about 10 minutes. The free plan is enough for a gr
 
 **3. Tell the headset**
 
-In WhiteSpace, choose **Use another server**, type the address and press **Check**. The headset remembers it. To go back, open the same page and choose **Use the usual server**.
+In WhiteSpace, choose **Use another server**, type the address and press **Check**. The headset remembers it. To stop using it, open the same page and choose **Use the usual server**.
 
 **4. Play**
 
@@ -116,7 +116,7 @@ If the sign-in page lists several accounts, select only the one for WhiteSpace.
 
 The two `auth` commands keep this project's sign-in apart, so your other Cloudflare projects stay signed in to their own account. Cloudflare still calls them experimental. If they don't work for you, `npx wrangler login` signs in for every project on the computer.
 
-If you build the headset app yourself, you can also put the address in `whitespace/relay_url` in `quest/project.godot`. Then nobody has to type it.
+If you build the headset app yourself, you can also put the address in `whitespace/relay_url` in `quest/project.godot`. Then nobody has to type it. Anyone you give that app to will use your server and its daily allowance, so leave it empty in a copy you share.
 
 ### Looking after it
 

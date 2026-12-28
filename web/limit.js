@@ -1,4 +1,4 @@
-// The public server runs on a free plan with a daily limit, which starts again at
+// The internet server runs on a free plan with a daily limit, which starts again at
 // midnight UTC.
 export const nextMidnightUTC = (now = Date.now()) => new Date(now).setUTCHours(24, 0, 0, 0);
 
